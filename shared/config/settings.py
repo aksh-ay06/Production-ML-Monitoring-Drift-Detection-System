@@ -65,9 +65,13 @@ class Settings(BaseSettings):
 
     @property
     def database_url_sync(self) -> str:
-        """Construct sync database URL for migrations."""
+        """Construct sync database URL (monitor and retrain jobs).
+
+        The driver is explicit: SQLAlchemy 2.1 changed the default for a bare
+        ``postgresql://`` URL to psycopg 3, which is not installed.
+        """
         return (
-            f"postgresql://{self.db_user}:{self.db_password}"
+            f"postgresql+psycopg2://{self.db_user}:{self.db_password}"
             f"@{self.db_host}:{self.db_port}/{self.db_name}"
         )
 
