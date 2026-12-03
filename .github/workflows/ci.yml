@@ -108,8 +108,9 @@ jobs:
         image: postgres:15-alpine
         env:
           POSTGRES_USER: pmmds
-          POSTGRES_PASSWORD: pmmds
           POSTGRES_DB: pmmds
+          # Throwaway CI database: password-less auth keeps credentials out of the workflow
+          POSTGRES_HOST_AUTH_METHOD: trust
         ports:
           - 5432:5432
         options: >-
@@ -122,14 +123,12 @@ jobs:
       PMMDS_DB_HOST: localhost
       PMMDS_DB_PORT: 5432
       PMMDS_DB_USER: pmmds
-      PMMDS_DB_PASSWORD: pmmds
       PMMDS_DB_NAME: pmmds
       PMMDS_MODEL_FALLBACK_TO_DUMMY: "true"
       # No MLflow server in this job: fail the registry lookup fast and serve the dummy model
       PMMDS_MLFLOW_TRACKING_URI: http://localhost:5000
       MLFLOW_HTTP_REQUEST_MAX_RETRIES: "0"
       MLFLOW_HTTP_REQUEST_TIMEOUT: "5"
-      PGPASSWORD: pmmds
 
     steps:
       - uses: actions/checkout@v4
@@ -178,7 +177,9 @@ jobs:
           curl -sf http://localhost:8000/metrics > /dev/null
           echo "Metrics endpoint passed"
 
-          RESPONSE=$(curl -sf -X POST http://localhost:8000/api/v1/predict             -H "Content-Type: application/json"             -d '{
+          RESPONSE=$(curl -sf -X POST http://localhost:8000/api/v1/predict \
+            -H "Content-Type: application/json" \
+            -d '{
               "features": {
                 "trip_distance": 3.5,
                 "passenger_count": 1,
@@ -200,7 +201,8 @@ jobs:
 
           # Prediction logging is best-effort in the API, so check the row really landed
           REQUEST_ID=$(echo "$RESPONSE" | python -c "import json,sys; print(json.load(sys.stdin)['request_id'])")
-          ROWS=$(psql -h localhost -U pmmds -d pmmds -tAc             "SELECT count(*) FROM prediction_logs WHERE request_id = '$REQUEST_ID' AND numeric_feature_stats ? 'pickup_hour'")
+          ROWS=$(psql -h localhost -U pmmds -d pmmds -tAc \
+            "SELECT count(*) FROM prediction_logs WHERE request_id = '$REQUEST_ID' AND numeric_feature_stats ? 'pickup_hour'")
           if [ "$ROWS" != "1" ]; then
             echo "Prediction was not logged to Postgres"
             cat api.log
