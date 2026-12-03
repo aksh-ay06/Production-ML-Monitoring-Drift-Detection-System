@@ -5,6 +5,7 @@ to detect feature and prediction drift for NYC Yellow Taxi fare prediction.
 """
 
 import hashlib
+import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -17,10 +18,7 @@ from sqlalchemy.orm import Session
 from apps.monitor.config import DriftConfig, get_drift_config
 from apps.monitor.db import DriftAlertDB, DriftMetricDB, MonitorBase
 from shared.config import get_settings
-from shared.data.dataset import (
-    TARGET_COLUMN,
-    load_dataset,
-)
+from shared.data.dataset import ALL_FEATURES, load_dataset
 from shared.drift.metrics import DriftMetrics, DriftResult, DriftSeverity
 from shared.utils import get_logger, get_metrics
 
@@ -58,6 +56,8 @@ class DriftMonitorService:
             numeric_features=self.config.numeric_features,
             categorical_features=self.config.categorical_features,
             psi_threshold=self.config.psi_threshold_critical,
+            min_drift_features=self.config.min_features_for_retrain,
+            prediction_psi_threshold=self.config.prediction_psi_threshold,
         )
 
         # Ensure monitoring tables exist
@@ -89,16 +89,86 @@ class DriftMonitorService:
             return DriftSeverity.MEDIUM
         return DriftSeverity.LOW
 
-    def load_reference_data(self) -> pd.DataFrame:
-        """Load reference dataset for comparison.
+    def resolve_model_version(
+        self,
+        model_name: str,
+        model_version: str | None = None,
+    ) -> tuple[str | None, str | None]:
+        """Resolve the model version to monitor and its MLflow run ID.
+
+        Args:
+            model_name: Registered model name.
+            model_version: Explicit version, or None for the production alias.
 
         Returns:
-            Reference DataFrame.
+            Tuple of (version, run_id). Either may be None when the registry
+            is unreachable or the model is not registered (e.g. dummy model).
+        """
+        try:
+            import mlflow
+
+            settings = get_settings()
+            client = mlflow.MlflowClient(tracking_uri=settings.mlflow_tracking_uri)
+            if model_version is None:
+                mv = client.get_model_version_by_alias(
+                    name=model_name, alias=settings.model_alias
+                )
+            else:
+                mv = client.get_model_version(name=model_name, version=model_version)
+            return str(mv.version), mv.run_id
+        except Exception as e:
+            logger.warning(
+                "model_version_resolution_failed",
+                model_name=model_name,
+                model_version=model_version,
+                error=str(e),
+            )
+            return model_version, None
+
+    def _reference_path_for_run(self, run_id: str | None) -> Path:
+        """Get the reference dataset belonging to the model's training run.
+
+        Each training run logs the reference sample it was trained on, so the
+        drift baseline follows the champion. Falls back to the local file.
+        """
+        if run_id:
+            try:
+                import mlflow
+
+                cache_dir = Path(self.config.reference_cache_dir) / run_id
+                cached = cache_dir / "reference.csv"
+                if not cached.exists():
+                    cache_dir.mkdir(parents=True, exist_ok=True)
+                    local = mlflow.artifacts.download_artifacts(
+                        run_id=run_id,
+                        artifact_path="reference/reference.csv",
+                        dst_path=str(cache_dir),
+                    )
+                    Path(local).replace(cached)
+                return cached
+            except Exception as e:
+                logger.warning(
+                    "reference_artifact_unavailable",
+                    run_id=run_id,
+                    error=str(e),
+                    fallback=self.config.reference_data_path,
+                )
+        return Path(self.config.reference_data_path)
+
+    def load_reference_data(self, run_id: str | None = None) -> pd.DataFrame:
+        """Load the full reference dataset for comparison.
+
+        Args:
+            run_id: MLflow run of the monitored model, used to fetch the
+                reference sample logged at training time.
+
+        Returns:
+            Reference DataFrame (all columns).
 
         Raises:
             FileNotFoundError: If reference data not found.
         """
-        ref_path = Path(self.config.reference_data_path)
+        ref_path = self._reference_path_for_run(run_id)
 
         if not ref_path.exists():
             raise FileNotFoundError(
@@ -108,23 +178,79 @@ class DriftMonitorService:
 
         df = load_dataset(ref_path)
 
-        # Select only monitored features
-        all_features = self.config.numeric_features + self.config.categorical_features
-        available_features = [f for f in all_features if f in df.columns]
-
         logger.info(
             "reference_data_loaded",
             path=str(ref_path),
             total_rows=len(df),
-            features_available=len(available_features),
         )
 
-        return df[available_features]
+        return df
+
+    def compute_reference_predictions(
+        self,
+        reference_df: pd.DataFrame,
+        model_name: str,
+        model_version: str | None,
+    ) -> np.ndarray | None:
+        """Score the reference data with the monitored model.
+
+        Prediction drift must compare the model's live predictions against the
+        same model's predictions on the reference data, not against the
+        ground-truth target (a regression model's outputs are narrower than
+        its labels, so that comparison drifts by construction).
+
+        Results are cached on disk per model version.
+
+        Returns:
+            Reference predictions, or None if the model cannot be loaded.
+        """
+        if model_version is None:
+            logger.warning("prediction_drift_skipped", reason="model version unknown")
+            return None
+
+        missing = [f for f in ALL_FEATURES if f not in reference_df.columns]
+        if missing:
+            logger.warning("prediction_drift_skipped", reason="missing features", missing=missing)
+            return None
+
+        cache_path = (
+            Path(self.config.reference_cache_dir)
+            / f"{model_name}_v{model_version}_reference_predictions.npy"
+        )
+        if cache_path.exists():
+            return np.load(cache_path)
+
+        try:
+            import mlflow
+
+            settings = get_settings()
+            mlflow.set_tracking_uri(settings.mlflow_tracking_uri)
+            model = mlflow.pyfunc.load_model(f"models:/{model_name}/{model_version}")
+
+            X = reference_df[ALL_FEATURES].copy()
+            X["RatecodeID"] = X["RatecodeID"].astype(str)
+            X["payment_type"] = X["payment_type"].astype(str)
+
+            # Same floor the API applies to served predictions
+            preds = np.maximum(np.asarray(model.predict(X), dtype=float), 2.50)
+        except Exception as e:
+            logger.warning(
+                "prediction_drift_skipped",
+                reason="could not score reference data",
+                model_version=model_version,
+                error=str(e),
+            )
+            return None
+
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        np.save(cache_path, preds)
+        return preds
 
     def fetch_recent_inference_data(
         self,
         window_hours: int | None = None,
         model_name: str | None = None,
+        model_version: str | None = None,
     ) -> tuple[pd.DataFrame, dict[str, Any]]:
         """Fetch recent inference data from prediction logs.
 
@@ -133,6 +259,7 @@ class DriftMonitorService:
         Args:
             window_hours: Hours of data to fetch.
             model_name: Filter by model name.
+            model_version: Filter by model version (None = all versions).
 
         Returns:
             Tuple of (DataFrame with reconstructed features, window metadata).
@@ -155,6 +282,8 @@ class DriftMonitorService:
             WHERE timestamp >= :start_time
               AND timestamp <= :end_time
               AND model_name = :model_name
+              AND (CAST(:model_version AS VARCHAR) IS NULL
+                   OR model_version = :model_version)
             ORDER BY timestamp DESC
         """)
 
@@ -165,6 +294,7 @@ class DriftMonitorService:
                     "start_time": start_time,
                     "end_time": end_time,
                     "model_name": model_name,
+                    "model_version": model_version,
                 },
             )
             rows = result.fetchall()
@@ -181,36 +311,24 @@ class DriftMonitorService:
                 "sample_count": 0,
             }
 
-        # Reconstruct data from logged stats
+        # Read the logged feature values. A feature that was not logged
+        # (e.g. rows written before it was added) becomes NaN and is excluded
+        # from drift computation; it is never filled with a made-up constant,
+        # which would register as drift on every run.
+        monitored = self.config.numeric_features + self.config.categorical_features
         data = []
         predictions = []
 
         for row in rows:
             stats = row.numeric_feature_stats or {}
-
-            # Reconstruct numeric features from stored values
-            record = {}
-            record["trip_distance"] = stats.get("trip_distance", 3.0)
-            record["trip_duration_minutes"] = stats.get("trip_duration_minutes", 15.0)
-            record["passenger_count"] = stats.get("passenger_count", 1)
-            record["pickup_hour"] = stats.get("pickup_hour", 12)
-
-            # Reconstruct pickup_day_of_week from is_weekend
-            is_weekend = stats.get("is_weekend", 0)
-            record["pickup_day_of_week"] = 1 if is_weekend else 3  # Sun or Wed
-            record["is_weekend"] = is_weekend
-            record["is_rush_hour"] = stats.get("is_rush_hour", 0)
-
-            # Categorical features
-            record["pickup_borough"] = stats.get("pickup_borough", "Manhattan")
-            record["dropoff_borough"] = stats.get("dropoff_borough", "Manhattan")
-            record["RatecodeID"] = stats.get("RatecodeID", 1)
-            record["payment_type"] = stats.get("payment_type", 1)
-
-            data.append(record)
+            if isinstance(stats, str):  # drivers without JSON decoding
+                stats = json.loads(stats)
+            data.append({feature: stats.get(feature) for feature in monitored})
             predictions.append(row.predicted_fare)
 
-        df = pd.DataFrame(data)
+        df = pd.DataFrame(data, columns=monitored)
+        for feature in self.config.numeric_features:
+            df[feature] = pd.to_numeric(df[feature], errors="coerce")
 
         # Add predictions for prediction drift
         df["_predicted_fare"] = predictions
@@ -220,6 +338,7 @@ class DriftMonitorService:
             "end_time": end_time.isoformat(),
             "sample_count": len(df),
             "model_name": model_name,
+            "model_version": model_version,
         }
 
         logger.info(
@@ -248,7 +367,7 @@ class DriftMonitorService:
         """
         settings = get_settings()
         model_name = model_name or settings.model_name
-        model_version = model_version or "unknown"
+        model_version, model_run_id = self.resolve_model_version(model_name, model_version)
 
         run_id = self._generate_run_id()
         timestamp = datetime.now(timezone.utc)
@@ -260,12 +379,13 @@ class DriftMonitorService:
         )
 
         try:
-            # Load reference data
-            reference_df = self.load_reference_data()
+            # Load the reference data the monitored model was trained on
+            ref_full = self.load_reference_data(run_id=model_run_id)
 
-            # Fetch recent inference data
+            # Fetch recent inference data served by this model version only
             current_df, window_meta = self.fetch_recent_inference_data(
-                model_name=model_name
+                model_name=model_name,
+                model_version=model_version,
             )
 
             # Check minimum sample requirement
@@ -284,25 +404,24 @@ class DriftMonitorService:
             # Find common features between reference and current
             numeric_features = [
                 f for f in self.config.numeric_features
-                if f in reference_df.columns and f in current_df.columns
+                if f in ref_full.columns and f in current_df.columns
             ]
             categorical_features = [
                 f for f in self.config.categorical_features
-                if f in reference_df.columns and f in current_df.columns
+                if f in ref_full.columns and f in current_df.columns
             ]
 
             all_features = numeric_features + categorical_features
-            reference_subset = reference_df[all_features]
+            reference_subset = ref_full[all_features]
             current_subset = current_df[all_features]
 
-            # Use fare_amount from reference as reference predictions
-            ref_full = load_dataset(Path(self.config.reference_data_path))
-            if TARGET_COLUMN in ref_full.columns:
-                reference_predictions = ref_full[TARGET_COLUMN].values.astype(float)
-            else:
-                # Fallback: generate synthetic fare distribution
-                reference_predictions = np.random.default_rng(42).normal(15.0, 10.0, len(reference_df))
-                reference_predictions = np.clip(reference_predictions, 2.5, 200.0)
+            # Baseline for prediction drift: the same model's predictions on
+            # the reference data (None -> prediction drift is skipped)
+            reference_predictions = None
+            if self.config.monitor_prediction_drift:
+                reference_predictions = self.compute_reference_predictions(
+                    ref_full, model_name, model_version
+                )
 
             # Run drift detection
             drift_result = self.drift_calculator.detect_drift(
@@ -320,7 +439,7 @@ class DriftMonitorService:
                 run_id=run_id,
                 timestamp=timestamp,
                 model_name=model_name,
-                model_version=model_version,
+                model_version=model_version or "unknown",
                 drift_result=drift_result,
                 window_meta=window_meta,
             )
@@ -401,11 +520,7 @@ class DriftMonitorService:
                 if drift_result.prediction_drift
                 else None
             ),
-            prediction_drift_detected=(
-                drift_result.prediction_drift.psi >= self.config.prediction_psi_threshold
-                if drift_result.prediction_drift
-                else False
-            ),
+            prediction_drift_detected=drift_result.prediction_drift_detected,
             psi_threshold=self.config.psi_threshold_critical,
             min_drift_features=self.config.min_features_for_retrain,
         )
@@ -436,9 +551,11 @@ class DriftMonitorService:
 
         message = (
             f"Drift detected in {len(drift_result.features_with_drift)} features: "
-            f"{', '.join(drift_result.features_with_drift)}. "
+            f"{', '.join(drift_result.features_with_drift) or 'none'}. "
             f"Max PSI: {drift_result.max_psi:.3f}, Avg PSI: {drift_result.avg_psi:.3f}"
         )
+        if drift_result.prediction_drift_detected and drift_result.prediction_drift:
+            message += f". Prediction PSI: {drift_result.prediction_drift.psi:.3f}"
 
         with Session(self.engine) as session:
             result = session.execute(

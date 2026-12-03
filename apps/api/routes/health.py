@@ -2,7 +2,7 @@
 
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Response, status
+from fastapi import APIRouter, HTTPException, Response, status
 from pydantic import BaseModel
 from sqlalchemy import text
 
@@ -97,8 +97,15 @@ async def reload_model() -> dict:
     old_info = loader.get_model_info()
     old_version = old_info.get("version", "unknown")
 
-    # Force reload
-    model = loader.reload()
+    # Force reload. On failure the loader keeps serving the current model.
+    try:
+        loader.reload()
+    except RuntimeError as e:
+        logger.error("model_reload_failed", error=str(e), current_version=old_version)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={"message": "Model reload failed", "current_version": old_version},
+        ) from e
 
     new_info = loader.get_model_info()
 

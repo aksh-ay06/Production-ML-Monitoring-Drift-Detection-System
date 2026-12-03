@@ -86,6 +86,12 @@ def _compute_numeric_stats(features: dict) -> dict:
     stats["trip_distance"] = features.get("trip_distance", 0)
     stats["trip_duration_minutes"] = features.get("trip_duration_minutes", 0)
 
+    # Raw time features: the drift monitor compares these against the
+    # reference distribution, so they must be logged as-is (not only binned).
+    stats["pickup_hour"] = features.get("pickup_hour")
+    stats["pickup_day_of_week"] = features.get("pickup_day_of_week")
+    stats["pickup_month"] = features.get("pickup_month")
+
     return stats
 
 

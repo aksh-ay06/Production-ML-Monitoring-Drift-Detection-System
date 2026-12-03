@@ -19,7 +19,9 @@ from shared.config import get_settings
 from shared.data.dataset import (
     TARGET_COLUMN,
     compute_dataset_stats,
+    compute_file_fingerprint,
     load_dataset,
+    sample_reference,
 )
 from shared.utils import get_logger
 from shared.validation import validate_dataframe
@@ -197,6 +199,11 @@ class TaxiFareTrainer:
         # Load data
         train_pd = load_dataset(train_path)
         test_pd = load_dataset(test_path)
+        train_fingerprint = compute_file_fingerprint(train_path)
+
+        # Drift reference sample, taken before categorical casting so it
+        # matches the logged inference payloads
+        reference_pd = sample_reference(train_pd)
 
         # Validate data if enabled
         if validate_data:
@@ -247,6 +254,7 @@ class TaxiFareTrainer:
             mlflow.log_params(self.config.to_dict())
             mlflow.log_param("train_path", str(train_path))
             mlflow.log_param("test_path", str(test_path))
+            mlflow.log_param("train_data_fingerprint", train_fingerprint)
 
             # Create preprocessing + model pipeline
             preprocessing_pipeline = create_spark_preprocessing_pipeline()
@@ -285,6 +293,13 @@ class TaxiFareTrainer:
                 stats_path = f.name
             mlflow.log_artifact(stats_path, "data")
             Path(stats_path).unlink(missing_ok=True)
+
+            # Log the drift reference sample with the model, so the monitor
+            # compares live traffic against the data this model was trained on
+            with tempfile.TemporaryDirectory() as tmp_dir:
+                reference_path = Path(tmp_dir) / "reference.csv"
+                reference_pd.to_csv(reference_path, index=False)
+                mlflow.log_artifact(str(reference_path), "reference")
 
             # Log validation results if validation was performed
             if validate_data:

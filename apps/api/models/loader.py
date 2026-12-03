@@ -161,7 +161,7 @@ class ModelLoader:
         tracking_uri: str | None = None,
         model_name: str | None = None,
         model_alias: str | None = None,
-        fallback_to_dummy: bool = True,
+        fallback_to_dummy: bool | None = None,
     ) -> None:
         """Initialize model loader.
 
@@ -170,11 +170,14 @@ class ModelLoader:
             model_name: Registered model name.
             model_alias: Model alias (e.g., 'production').
             fallback_to_dummy: Use dummy model if MLflow unavailable.
+                Defaults to the PMMDS_MODEL_FALLBACK_TO_DUMMY setting.
         """
         self._tracking_uri = tracking_uri or settings.mlflow_tracking_uri
         self._model_name = model_name or settings.model_name
         self._model_alias = model_alias or settings.model_alias
-        self._fallback_to_dummy = fallback_to_dummy
+        self._fallback_to_dummy = (
+            settings.model_fallback_to_dummy if fallback_to_dummy is None else fallback_to_dummy
+        )
         self._cached_model: Model | None = None
         self._model_load_time: float | None = None
 
@@ -251,12 +254,19 @@ class ModelLoader:
         # Try MLflow first
         model = self._load_from_mlflow()
 
-        # Fallback to dummy if needed
         if model is None:
+            # Never replace a working model with the dummy: a failed reload
+            # (e.g. MLflow briefly unreachable) keeps serving the current one.
+            if self._cached_model is not None:
+                raise RuntimeError(
+                    f"Failed to reload model '{self._model_name}@{self._model_alias}' "
+                    f"from MLflow; still serving version {self._cached_model.version}"
+                )
             if self._fallback_to_dummy:
-                logger.warning(
+                logger.error(
                     "falling_back_to_dummy_model",
                     reason="MLflow model not available",
+                    hint="Set PMMDS_MODEL_FALLBACK_TO_DUMMY=false to fail instead",
                 )
                 model = DummyModel()
             else:
@@ -293,6 +303,11 @@ class ModelLoader:
         """
         return self.load(force_reload=True)
 
+    @property
+    def is_fallback(self) -> bool:
+        """Whether the dummy fallback model is being served."""
+        return isinstance(self._cached_model, DummyModel)
+
     def get_model_info(self) -> dict[str, Any]:
         """Get information about the current model.
 
@@ -305,6 +320,7 @@ class ModelLoader:
             "version": model.version,
             "tracking_uri": self._tracking_uri,
             "alias": self._model_alias,
+            "is_fallback": self.is_fallback,
             "load_time_ms": (
                 round(self._model_load_time * 1000, 2)
                 if self._model_load_time

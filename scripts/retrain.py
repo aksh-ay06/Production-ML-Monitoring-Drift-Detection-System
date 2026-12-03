@@ -91,7 +91,13 @@ def run_retraining(
 
             if result.get("promoted"):
                 print("\n🎉 New model promoted to production!")
-                print("   API will use new model on next request (or call /model/reload)")
+                if result.get("api_reloaded"):
+                    print("   API reloaded and is serving the new model")
+                else:
+                    print("   ⚠️  API reload failed - call POST /model/reload on the API")
+
+        elif result["status"] == "skipped":
+            print(f"\n⚠️  Skipped: {result.get('reason', 'Unknown')}")
 
         elif result["status"] == "failed":
             print(f"\n❌ Retraining failed: {result.get('error', 'Unknown error')}")

@@ -261,6 +261,13 @@ PMMDS monitors feature and prediction drift by comparing inference data against 
 
 Additional metrics: KL Divergence, JS Divergence
 
+### How a Drift Check Works
+
+- **Reference data**: each training run logs its own reference sample to MLflow, and the monitor uses the one that belongs to the current production model (falling back to `data/processed/reference.csv`).
+- **Current data**: raw feature values logged by `/predict` over the window, restricted to the production model version. A feature that wasn't logged is left out of that check. It is never filled with a placeholder value.
+- **Feature drift**: drift is flagged when at least 3 input features have PSI >= 0.2.
+- **Prediction drift**: the PSI of the model's live predictions against the *same model's* predictions on the reference data, using a 0.15 threshold. It is a separate trigger and doesn't count toward the 3 features. If the model can't be loaded from MLflow, prediction drift is skipped.
+
 ### Running Drift Detection
 
 ```bash
@@ -281,6 +288,19 @@ make monitor                                         # Detect drift
 ## Automated Retraining
 
 When drift exceeds thresholds, PMMDS retrains a challenger GBTRegressor and compares against the champion.
+
+Live traffic has no labels (the actual fare isn't known when the prediction is made), so retraining needs newer labeled TLC data. Every training run logs a fingerprint of its training data. A drift-triggered retrain whose data matches the champion's fingerprint is **skipped and recorded**, because it would just reproduce the champion. To refresh the data, rebuild it from newer months:
+
+```bash
+python scripts/download_data.py --months 2023-03 2023-04 --force
+make retrain
+```
+
+**Safety rules:**
+- A challenger is auto-promoted only when the registry has no production alias. If an existing champion can't be loaded, the run fails instead of skipping the gates.
+- After a promotion, the retrain job calls the API's `POST /model/reload` (at `PMMDS_API_URL`, default `http://localhost:8000`).
+- If a reload fails, the API keeps serving its current model. It never falls back to the dummy model on reload.
+- The dummy fallback at startup follows `PMMDS_MODEL_FALLBACK_TO_DUMMY`. Set it to `false` in production, so the API fails instead of serving fake predictions.
 
 ### Promotion Criteria
 

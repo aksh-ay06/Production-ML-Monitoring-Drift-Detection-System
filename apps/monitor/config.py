@@ -9,6 +9,8 @@ class DriftConfig:
 
     # Reference data
     reference_data_path: str = "data/processed/reference.csv"
+    # Local cache for per-model reference artifacts and reference predictions
+    reference_cache_dir: str = "data/cache/monitor"
 
     # Monitoring window
     window_hours: int = 24
