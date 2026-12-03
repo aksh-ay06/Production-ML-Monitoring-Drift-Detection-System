@@ -88,6 +88,9 @@ class ModelComparator:
     as champion_rmse - challenger_rmse (positive = challenger is better).
     """
 
+    # Untimed predictions before measuring latency
+    LATENCY_WARMUP_CALLS = 5
+
     def __init__(
         self,
         primary_metric: str = "rmse",
@@ -222,7 +225,9 @@ class ModelComparator:
             Tuple of (avg_latency_ms, p95_latency_ms).
         """
         n_samples = min(self.latency_samples, len(X_sample))
-        sample_indices = np.random.choice(len(X_sample), n_samples, replace=False)
+        # Fixed seed: champion and challenger are timed on the same rows
+        rng = np.random.default_rng(0)
+        sample_indices = rng.choice(len(X_sample), n_samples, replace=False)
 
         # Cast categoricals
         X_eval = X_sample.copy()
@@ -230,6 +235,11 @@ class ModelComparator:
             X_eval["RatecodeID"] = X_eval["RatecodeID"].astype(str)
         if "payment_type" in X_eval.columns:
             X_eval["payment_type"] = X_eval["payment_type"].astype(str)
+
+        # Warm up untimed: the first calls pay one-off costs (JIT, Spark plan
+        # caching, lazy imports) that would penalise whichever model runs first
+        for idx in sample_indices[: self.LATENCY_WARMUP_CALLS]:
+            model.predict(X_eval.iloc[[idx]])
 
         latencies = []
         for idx in sample_indices:

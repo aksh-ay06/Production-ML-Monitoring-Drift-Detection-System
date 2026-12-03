@@ -2,6 +2,7 @@
 
 from functools import lru_cache
 
+from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -41,6 +42,15 @@ class Settings(BaseSettings):
     # Inference API base URL (retraining asks it to reload after a promotion)
     api_url: str = "http://localhost:8000"
 
+    # Shared secret for admin endpoints (POST /model/reload), sent as the
+    # X-Admin-Token header. Unset or empty disables those endpoints.
+    admin_token: SecretStr | None = None
+
+    # MLflow tracing of /predict requests. Traces go to mlflow_tracking_uri,
+    # into this existing experiment (never created by the API).
+    tracing_enabled: bool = False
+    tracing_experiment_id: str | None = None
+
     # Spark settings
     spark_master: str = "local[*]"
     spark_driver_memory: str = "2g"
@@ -60,9 +70,13 @@ class Settings(BaseSettings):
 
     @property
     def database_url_sync(self) -> str:
-        """Construct sync database URL for migrations."""
+        """Construct sync database URL (monitor and retrain jobs).
+
+        The driver is explicit: SQLAlchemy 2.1 changed the default for a bare
+        ``postgresql://`` URL to psycopg 3, which is not installed.
+        """
         return (
-            f"postgresql://{self.db_user}:{self.db_password}"
+            f"postgresql+psycopg2://{self.db_user}:{self.db_password}"
             f"@{self.db_host}:{self.db_port}/{self.db_name}"
         )
 

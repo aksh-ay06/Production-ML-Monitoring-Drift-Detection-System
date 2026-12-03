@@ -100,8 +100,10 @@ class PredictionLog(BaseModel):
     predicted_fare: float = Field(..., description="Predicted fare amount")
     latency_ms: float = Field(..., description="Inference latency")
 
-    # Feature statistics (no raw values)
+    # Features: a hash of the full vector plus the raw numeric values the
+    # drift monitor needs (no free-text or identifying fields are logged)
     feature_hash: str = Field(..., description="SHA256 hash of feature vector")
     numeric_feature_stats: dict[str, Any] = Field(
-        default_factory=dict, description="Aggregated numeric feature stats"
+        default_factory=dict,
+        description="Raw numeric feature values for drift monitoring",
     )

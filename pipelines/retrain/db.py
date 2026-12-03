@@ -63,7 +63,7 @@ class PromotionDecisionDB(PromotionBase):
     metric_improvement: Mapped[bool] = mapped_column(Boolean, nullable=False)
     latency_acceptable: Mapped[bool] = mapped_column(Boolean, nullable=False)
     primary_metric_name: Mapped[str] = mapped_column(
-        String(50), nullable=False, default="roc_auc"
+        String(50), nullable=False, default="rmse"
     )
     primary_metric_improvement: Mapped[float] = mapped_column(Float, nullable=False)
 

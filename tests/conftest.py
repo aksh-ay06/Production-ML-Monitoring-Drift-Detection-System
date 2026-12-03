@@ -1,10 +1,12 @@
 """Pytest configuration and fixtures."""
 
 import os
+import threading
 
 # Set test environment variables before any app imports
 os.environ["PMMDS_DB_HOST"] = "localhost"
 os.environ["PMMDS_MODEL_FALLBACK_TO_DUMMY"] = "true"
+os.environ["PMMDS_TRACING_ENABLED"] = "false"
 
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
@@ -18,6 +20,16 @@ from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.orm import sessionmaker
 
 from apps.api.db.models import Base
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _disable_tracing() -> None:
+    """The test app skips the lifespan that configures tracing: without this,
+    every /predict in the suite is traced into a local ./mlflow.db."""
+    import mlflow
+
+    mlflow.tracing.disable()
+
 
 # Test database URL (SQLite for testing)
 TEST_DATABASE_URL = "sqlite+aiosqlite:///:memory:"
@@ -91,6 +103,7 @@ async def client(test_db: AsyncSession) -> AsyncGenerator[AsyncClient, None]:
     dummy_loader._model_name = "nyc-taxi-fare"
     dummy_loader._model_alias = "production"
     dummy_loader._fallback_to_dummy = True
+    dummy_loader._load_lock = threading.Lock()
 
     # Create a test engine for the health endpoint
     test_engine = create_async_engine(TEST_DATABASE_URL, echo=False)

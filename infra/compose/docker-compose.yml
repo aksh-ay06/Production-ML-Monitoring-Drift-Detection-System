@@ -17,6 +17,7 @@ services:
       - ../sql/init.sql:/docker-entrypoint-initdb.d/001_init.sql:ro
       - ../sql/002_drift_monitoring.sql:/docker-entrypoint-initdb.d/002_drift_monitoring.sql:ro
       - ../sql/003_retraining.sql:/docker-entrypoint-initdb.d/003_retraining.sql:ro
+      - ../sql/004_taxi_migration.sql:/docker-entrypoint-initdb.d/004_taxi_migration.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U pmmds -d pmmds"]
       interval: 10s
@@ -37,6 +38,7 @@ services:
       --backend-store-uri postgresql+psycopg2://pmmds:pmmds@postgres:5432/pmmds
       --serve-artifacts
       --artifacts-destination /mlflow/artifacts
+      --allowed-hosts mlflow,mlflow:5000,localhost,localhost:5000,127.0.0.1,127.0.0.1:5000
     ports:
       - "5000:5000"
     volumes:
@@ -70,6 +72,16 @@ services:
       PMMDS_API_DEBUG: "false"
       PMMDS_LOG_LEVEL: INFO
       PMMDS_LOG_JSON: "true"
+      # Enables POST /model/reload; set it in your shell or a .env file next to
+      # this compose file (empty = endpoint disabled)
+      PMMDS_ADMIN_TOKEN: ${PMMDS_ADMIN_TOKEN:-}
+      # MLflow tracing of /predict: one trace per request into experiment 1
+      # (nyc-taxi-fare-prediction) on the MLflow server above, which is
+      # http://localhost:5000 from the host. Export is async so it adds no
+      # request latency.
+      PMMDS_TRACING_ENABLED: ${PMMDS_TRACING_ENABLED:-true}
+      PMMDS_TRACING_EXPERIMENT_ID: ${PMMDS_TRACING_EXPERIMENT_ID:-1}
+      MLFLOW_ENABLE_ASYNC_TRACE_LOGGING: "true"
     ports:
       - "8000:8000"
     depends_on:

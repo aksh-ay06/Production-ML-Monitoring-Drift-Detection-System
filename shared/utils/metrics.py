@@ -4,13 +4,28 @@ Thread-safe metrics collection for observability:
 - Request counts by endpoint and status
 - Latency histograms
 - Error counts
-- Drift events
+
+These are in-process, per-worker metrics. Drift, retraining and promotion
+metrics come from the monitor and retrain jobs, which run in other processes,
+so the API exports those from Postgres instead (see apps/api/db_metrics.py).
 """
 
 import threading
 import time
 from dataclasses import dataclass, field
 from typing import Any
+
+
+def escape_label_value(value: str) -> str:
+    """Escape a label value for the Prometheus text exposition format."""
+    return value.replace("\\", "\\\\").replace("\n", "\\n").replace('"', '\\"')
+
+
+def format_labels(labels: list[str], values: tuple[str, ...]) -> str:
+    """Render ``label="value"`` pairs, escaping each value."""
+    return ",".join(
+        f'{label}="{escape_label_value(values[i])}"' for i, label in enumerate(labels)
+    )
 
 
 @dataclass
@@ -53,9 +68,7 @@ class Counter:
         with self._lock:
             for key, value in self._values.items():
                 if self.labels:
-                    label_str = ",".join(
-                        f'{label}="{key[i]}"' for i, label in enumerate(self.labels)
-                    )
+                    label_str = format_labels(self.labels, key)
                     lines.append(f"{self.name}{{{label_str}}} {value}")
                 else:
                     lines.append(f"{self.name} {value}")
@@ -137,9 +150,7 @@ class Histogram:
             for key, bucket_counts in self._counts.items():
                 label_prefix = ""
                 if self.labels:
-                    label_prefix = ",".join(
-                        f'{label}="{key[i]}"' for i, label in enumerate(self.labels)
-                    )
+                    label_prefix = format_labels(self.labels, key)
 
                 # Bucket lines (counts are already cumulative from observe())
                 for bucket in self.buckets:
@@ -243,9 +254,7 @@ class Gauge:
         with self._lock:
             for key, value in self._values.items():
                 if self.labels:
-                    label_str = ",".join(
-                        f'{label}="{key[i]}"' for i, label in enumerate(self.labels)
-                    )
+                    label_str = format_labels(self.labels, key)
                     lines.append(f"{self.name}{{{label_str}}} {value}")
                 else:
                     lines.append(f"{self.name} {value}")
@@ -312,7 +321,16 @@ class MetricsRegistry:
         self.predictions_total = Counter(
             name="pmmds_predictions_total",
             description="Total number of predictions",
-            labels=["model_name", "model_version", "prediction"],
+            labels=["model_name", "model_version"],
+        )
+
+        # The prediction itself is continuous: a histogram keeps cardinality
+        # bounded, where a per-value label would create a series per fare
+        self.predicted_fare = Histogram(
+            name="pmmds_predicted_fare_dollars",
+            description="Distribution of predicted fares in USD",
+            labels=["model_name", "model_version"],
+            buckets=(5.0, 10.0, 15.0, 20.0, 30.0, 40.0, 50.0, 75.0, 100.0, 150.0),
         )
 
         self.prediction_latency = Histogram(
@@ -336,19 +354,6 @@ class MetricsRegistry:
             labels=["endpoint", "failure_type"],
         )
 
-        # Drift metrics
-        self.drift_events_total = Counter(
-            name="pmmds_drift_events_total",
-            description="Total number of drift detection events",
-            labels=["drift_type", "severity"],
-        )
-
-        self.drift_checks_total = Counter(
-            name="pmmds_drift_checks_total",
-            description="Total number of drift checks performed",
-            labels=["model_name"],
-        )
-
         # Model metrics
         self.model_reloads = Counter(
             name="pmmds_model_reloads_total",
@@ -360,19 +365,6 @@ class MetricsRegistry:
             name="pmmds_model_info",
             description="Current model information (value is always 1)",
             labels=["model_name", "model_version"],
-        )
-
-        # Retraining metrics
-        self.retraining_runs_total = Counter(
-            name="pmmds_retraining_runs_total",
-            description="Total number of retraining runs",
-            labels=["trigger_type", "outcome"],
-        )
-
-        self.promotions_total = Counter(
-            name="pmmds_promotions_total",
-            description="Total number of model promotions",
-            labels=["from_version", "to_version"],
         )
 
         # System metrics
@@ -405,7 +397,7 @@ class MetricsRegistry:
         self,
         model_name: str,
         model_version: str,
-        prediction: int,
+        predicted_fare: float,
         latency_seconds: float,
     ) -> None:
         """Record a prediction.
@@ -413,13 +405,12 @@ class MetricsRegistry:
         Args:
             model_name: Name of the model.
             model_version: Version of the model.
-            prediction: Prediction class.
+            predicted_fare: Predicted fare in USD.
             latency_seconds: Inference latency in seconds.
         """
-        self.predictions_total.inc(
-            model_name=model_name,
-            model_version=model_version,
-            prediction=str(prediction),
+        self.predictions_total.inc(model_name=model_name, model_version=model_version)
+        self.predicted_fare.observe(
+            predicted_fare, model_name=model_name, model_version=model_version
         )
         self.prediction_latency.observe(
             latency_seconds,
@@ -445,23 +436,6 @@ class MetricsRegistry:
         """
         self.validation_failures.inc(endpoint=endpoint, failure_type=failure_type)
 
-    def record_drift_event(self, drift_type: str, severity: str) -> None:
-        """Record a drift detection event.
-
-        Args:
-            drift_type: Type of drift (feature, prediction).
-            severity: Drift severity level.
-        """
-        self.drift_events_total.inc(drift_type=drift_type, severity=severity)
-
-    def record_drift_check(self, model_name: str) -> None:
-        """Record a drift check.
-
-        Args:
-            model_name: Name of the model checked.
-        """
-        self.drift_checks_total.inc(model_name=model_name)
-
     def record_model_reload(self, model_name: str) -> None:
         """Record a model reload.
 
@@ -481,24 +455,6 @@ class MetricsRegistry:
             1.0, model_name=model_name, model_version=model_version
         )
 
-    def record_retraining(self, trigger_type: str, outcome: str) -> None:
-        """Record a retraining run.
-
-        Args:
-            trigger_type: What triggered the retraining (drift, scheduled, manual).
-            outcome: Outcome of the run (success, failure, skipped).
-        """
-        self.retraining_runs_total.inc(trigger_type=trigger_type, outcome=outcome)
-
-    def record_promotion(self, from_version: str, to_version: str) -> None:
-        """Record a model promotion.
-
-        Args:
-            from_version: Previous champion version.
-            to_version: New champion version.
-        """
-        self.promotions_total.inc(from_version=from_version, to_version=to_version)
-
     def to_prometheus(self) -> str:
         """Export all metrics in Prometheus format.
 
@@ -512,15 +468,12 @@ class MetricsRegistry:
             self.requests_total,
             self.request_latency,
             self.predictions_total,
+            self.predicted_fare,
             self.prediction_latency,
             self.errors_total,
             self.validation_failures,
-            self.drift_events_total,
-            self.drift_checks_total,
             self.model_reloads,
             self.current_model_info,
-            self.retraining_runs_total,
-            self.promotions_total,
             self.uptime,
         ]
 
@@ -543,20 +496,13 @@ class MetricsRegistry:
             "predictions": {
                 "total": self.predictions_total.to_dict(),
                 "latency": self.prediction_latency.to_dict(),
+                "predicted_fare": self.predicted_fare.to_dict(),
             },
             "errors": self.errors_total.to_dict(),
             "validation_failures": self.validation_failures.to_dict(),
-            "drift": {
-                "events": self.drift_events_total.to_dict(),
-                "checks": self.drift_checks_total.to_dict(),
-            },
             "model": {
                 "reloads": self.model_reloads.to_dict(),
                 "current": self.current_model_info.to_dict(),
-            },
-            "retraining": {
-                "runs": self.retraining_runs_total.to_dict(),
-                "promotions": self.promotions_total.to_dict(),
             },
             "system": {
                 "uptime_seconds": self.uptime.get(),

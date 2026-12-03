@@ -146,7 +146,7 @@ jobs:
       - name: Apply production schema
         run: |
           # Same scripts docker compose runs, so the API is tested against the real column types
-          for f in infra/sql/init.sql infra/sql/002_drift_monitoring.sql infra/sql/003_retraining.sql; do
+          for f in infra/sql/init.sql infra/sql/002_drift_monitoring.sql infra/sql/003_retraining.sql infra/sql/004_taxi_migration.sql; do
             psql -h localhost -U pmmds -d pmmds -v ON_ERROR_STOP=1 -f "$f"
           done
 
@@ -174,8 +174,18 @@ jobs:
           curl -sf http://localhost:8000/ready
           echo "Readiness check passed"
 
-          curl -sf http://localhost:8000/metrics > /dev/null
+          # Drift/retraining metrics are read from Postgres: every query must work
+          # against the real schema, not just SQLite
+          curl -sf http://localhost:8000/metrics | grep -q '^pmmds_operational_metrics_up 1.0$'
           echo "Metrics endpoint passed"
+
+          # Admin endpoint must not be open: no PMMDS_ADMIN_TOKEN here, so 403
+          RELOAD_STATUS=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://localhost:8000/model/reload)
+          if [ "$RELOAD_STATUS" != "403" ]; then
+            echo "Expected 403 from /model/reload without a configured token, got $RELOAD_STATUS"
+            exit 1
+          fi
+          echo "Model reload is protected"
 
           RESPONSE=$(curl -sf -X POST http://localhost:8000/api/v1/predict \
             -H "Content-Type: application/json" \

@@ -27,7 +27,7 @@ CREATE TABLE IF NOT EXISTS promotion_decisions (
     validation_passed BOOLEAN NOT NULL,
     metric_improvement BOOLEAN NOT NULL,
     latency_acceptable BOOLEAN NOT NULL,
-    primary_metric_name VARCHAR(50) NOT NULL DEFAULT 'roc_auc',
+    primary_metric_name VARCHAR(50) NOT NULL DEFAULT 'rmse',
     primary_metric_improvement FLOAT NOT NULL,
     
     -- Decision outcome

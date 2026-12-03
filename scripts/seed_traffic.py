@@ -1,8 +1,15 @@
 #!/usr/bin/env python3
 """Seed traffic for NYC Yellow Taxi fare prediction API.
 
-Generates realistic taxi trip requests to populate prediction logs.
+Generates taxi trip requests to populate prediction logs.
 Supports normal and drifted modes for testing drift detection.
+
+Normal mode replays trips sampled from the training reference sample
+(data/processed/reference.csv, written by download_data.py), so it matches
+the distribution the monitor compares against and shows no drift. Without
+that file it falls back to a synthetic generator, which does not match real
+TLC data (e.g. ~88% of yellow-cab pickups are in Manhattan) and will itself
+register as drift.
 
 Usage:
     python scripts/seed_traffic.py --count 100
@@ -10,6 +17,7 @@ Usage:
 """
 
 import argparse
+import csv
 import random
 import sys
 import time
@@ -21,6 +29,7 @@ import httpx
 project_root = Path(__file__).parent.parent
 sys.path.insert(0, str(project_root))
 
+from shared.data.dataset import ALL_FEATURES
 from shared.utils import get_logger, setup_logging
 
 setup_logging(log_level="INFO", json_format=False)
@@ -36,8 +45,33 @@ PICKUP_WEIGHTS_DRIFTED = [0.75, 0.10, 0.07, 0.04, 0.02, 0.02]
 DROPOFF_WEIGHTS_DRIFTED = [0.70, 0.12, 0.08, 0.05, 0.03, 0.02]
 
 
+DEFAULT_REFERENCE_PATH = project_root / "data" / "processed" / "reference.csv"
+FLOAT_FEATURES = {"trip_distance", "trip_duration_minutes"}
+STRING_FEATURES = {"pickup_borough", "dropoff_borough"}
+
+
+def load_reference_requests(path: Path) -> list[dict]:
+    """Load reference trips as request feature dicts (empty if missing)."""
+    if not path.exists():
+        return []
+    requests = []
+    with path.open(newline="") as f:
+        for row in csv.DictReader(f):
+            features: dict = {}
+            for name in ALL_FEATURES:
+                value = row[name]
+                if name in STRING_FEATURES:
+                    features[name] = value
+                elif name in FLOAT_FEATURES:
+                    features[name] = float(value)
+                else:
+                    features[name] = int(float(value))
+            requests.append(features)
+    return requests
+
+
 def generate_normal_request(rng: random.Random) -> dict:
-    """Generate a normal taxi trip request."""
+    """Generate a synthetic taxi trip request (fallback without reference data)."""
     trip_distance = max(0.1, min(100.0, rng.gauss(3.0, 3.0)))
 
     min_per_mile = rng.uniform(3.0, 5.0)
@@ -176,12 +210,24 @@ def main(
     drifted: bool = False,
     seed: int = 42,
     delay: float = 0.05,
+    reference_path: Path = DEFAULT_REFERENCE_PATH,
 ) -> None:
-    """Send synthetic taxi trip prediction requests."""
+    """Send taxi trip prediction requests."""
     rng = random.Random(seed)
     endpoint = f"{api_url}/api/v1/predict"
 
-    mode = "DRIFTED" if drifted else "NORMAL"
+    reference = [] if drifted else load_reference_requests(reference_path)
+    if drifted:
+        mode = "DRIFTED"
+    elif reference:
+        mode = "NORMAL"
+    else:
+        mode = "NORMAL_SYNTHETIC"
+        logger.warning(
+            "reference_data_missing",
+            path=str(reference_path),
+            hint="Run scripts/download_data.py; synthetic traffic will look drifted",
+        )
     logger.info("seed_traffic_starting", count=count, mode=mode, api_url=api_url)
 
     successes = 0
@@ -191,11 +237,12 @@ def main(
 
     with httpx.Client(timeout=30.0) as client:
         for i in range(count):
-            features = (
-                generate_drifted_request(rng)
-                if drifted
-                else generate_normal_request(rng)
-            )
+            if drifted:
+                features = generate_drifted_request(rng)
+            elif reference:
+                features = dict(rng.choice(reference))
+            else:
+                features = generate_normal_request(rng)
             payload = {"features": features}
 
             try:
@@ -260,6 +307,12 @@ if __name__ == "__main__":
     )
     parser.add_argument("--seed", type=int, default=42, help="Random seed")
     parser.add_argument(
+        "--reference",
+        type=Path,
+        default=DEFAULT_REFERENCE_PATH,
+        help="Reference CSV that normal traffic is sampled from",
+    )
+    parser.add_argument(
         "--delay", type=float, default=0.05, help="Delay between requests"
     )
     args = parser.parse_args()
@@ -270,4 +323,5 @@ if __name__ == "__main__":
         drifted=args.drifted,
         seed=args.seed,
         delay=args.delay,
+        reference_path=args.reference,
     )

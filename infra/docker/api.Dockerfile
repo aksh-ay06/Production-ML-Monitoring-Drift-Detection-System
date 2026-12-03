@@ -12,14 +12,17 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-# Install system dependencies (including Java for PySpark)
+# Install system dependencies (including Java for PySpark).
+# The JDK directory is named per architecture (amd64, arm64): link it to a
+# fixed path so JAVA_HOME also works on Apple Silicon / Graviton builds.
 RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
     libgomp1 \
     openjdk-21-jre-headless \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && ln -s "/usr/lib/jvm/java-21-openjdk-$(dpkg --print-architecture)" /usr/lib/jvm/default-java-21
 
-ENV JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64
+ENV JAVA_HOME=/usr/lib/jvm/default-java-21
 
 # Builder stage
 FROM base as builder

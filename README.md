@@ -214,7 +214,17 @@ pmmds/
 | `/metrics` | GET | Prometheus metrics |
 | `/metrics/json` | GET | JSON metrics |
 | `/model` | GET | Current model info |
+| `/model/reload` | POST | Load the current production model (admin: requires `X-Admin-Token`) |
 | `/docs` | GET | OpenAPI documentation |
+
+`POST /model/reload` is protected by a shared secret, `PMMDS_ADMIN_TOKEN`, sent in the `X-Admin-Token` header. If the token isn't set, the endpoint returns 403. If a reload is already running, a second request returns 409. Until the reload finishes, the API keeps serving the current model.
+
+```bash
+export PMMDS_ADMIN_TOKEN=$(openssl rand -hex 32)   # set it for both the API and retraining
+curl -X POST -H "X-Admin-Token: $PMMDS_ADMIN_TOKEN" http://localhost:8000/model/reload
+```
+
+When a prediction fails, the API returns HTTP 500 with only a generic message and the `request_id`. The error details go to the server log under that `request_id`.
 
 ## Data Validation
 
@@ -280,10 +290,14 @@ make monitor                                         # Detect drift
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| `PMMDS_DRIFT_PSI_THRESHOLD` | 0.2 | PSI threshold per feature |
-| `PMMDS_DRIFT_MIN_DRIFT_FEATURES` | 3 | Min features to trigger alert |
+| `PMMDS_DRIFT_PSI_THRESHOLD` | 0.2 | PSI above which a feature counts as drifted |
+| `PMMDS_DRIFT_MIN_DRIFT_FEATURES` | 3 | Drifted features needed to flag drift and trigger retraining |
+| `PMMDS_DRIFT_PREDICTION_PSI_THRESHOLD` | 0.15 | Prediction PSI that flags drift on its own |
 | `PMMDS_DRIFT_CURRENT_WINDOW_HOURS` | 24 | Recent data window |
 | `PMMDS_DRIFT_MIN_SAMPLES_REQUIRED` | 100 | Minimum samples needed |
+
+The monitor and the retraining pipeline read the same settings, so a drift
+check and the retrain decision always agree.
 
 ## Automated Retraining
 
@@ -298,7 +312,7 @@ make retrain
 
 **Safety rules:**
 - A challenger is auto-promoted only when the registry has no production alias. If an existing champion can't be loaded, the run fails instead of skipping the gates.
-- After a promotion, the retrain job calls the API's `POST /model/reload` (at `PMMDS_API_URL`, default `http://localhost:8000`).
+- After a promotion, the retrain job calls the API's `POST /model/reload` (at `PMMDS_API_URL`, default `http://localhost:8000`). The call sends `PMMDS_ADMIN_TOKEN`, so set the same token for the API and the retrain job. Without it, the retrain job skips the reload and logs how to run it by hand.
 - If a reload fails, the API keeps serving its current model. It never falls back to the dummy model on reload.
 - The dummy fallback at startup follows `PMMDS_MODEL_FALLBACK_TO_DUMMY`. Set it to `false` in production, so the API fails instead of serving fake predictions.
 
@@ -361,10 +375,21 @@ python scripts/retrain.py --decisions  # View recent decisions
 | Metric | Type | Description |
 |--------|------|-------------|
 | `pmmds_requests_total` | Counter | Total HTTP requests |
-| `pmmds_predictions_total` | Counter | Total predictions |
+| `pmmds_predictions_total` | Counter | Predictions per model name/version |
+| `pmmds_predicted_fare_dollars` | Histogram | Distribution of predicted fares |
 | `pmmds_prediction_latency_seconds` | Histogram | Model inference latency |
-| `pmmds_drift_events_total` | Counter | Drift detection events |
-| `pmmds_retraining_runs_total` | Counter | Retraining runs |
+| `pmmds_drift_checks` / `pmmds_drift_checks_with_drift` | Gauge | Drift checks recorded, and those that found drift |
+| `pmmds_drift_last_max_psi` / `pmmds_drift_last_prediction_psi` | Gauge | PSI from the latest drift check |
+| `pmmds_drift_last_check_timestamp_seconds` | Gauge | When the latest drift check ran (alert if stale) |
+| `pmmds_drift_alerts_unacknowledged` | Gauge | Open drift alerts by severity |
+| `pmmds_retraining_runs` | Gauge | Retraining runs by trigger and status |
+| `pmmds_promotion_decisions` | Gauge | Champion/challenger decisions (promoted / rejected) |
+| `pmmds_operational_metrics_up` | Gauge | 1 if the drift/retraining queries succeeded |
+
+Request and prediction metrics are kept in memory by the API process (the
+image runs one uvicorn worker). Drift, retraining and promotion metrics come
+from jobs that run in other processes, so `/metrics` reads them from Postgres
+at scrape time.
 
 ### Structured Logging
 

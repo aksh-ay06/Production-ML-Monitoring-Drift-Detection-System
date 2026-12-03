@@ -1,11 +1,13 @@
 """Health check endpoints."""
 
+import secrets
 from datetime import UTC, datetime
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Response, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Response, status
 from pydantic import BaseModel
 from sqlalchemy import text
+from starlette.concurrency import run_in_threadpool
 
 from apps.api.db import async_engine
 from shared.config import get_settings
@@ -79,28 +81,71 @@ async def model_info() -> dict[str, Any]:
     from apps.api.models import get_model_loader
 
     loader = get_model_loader()
-    return loader.get_model_info()
+    return await run_in_threadpool(loader.get_model_info)
 
 
-@router.post("/model/reload", status_code=status.HTTP_200_OK)
+def require_admin_token(
+    x_admin_token: str | None = Header(default=None),
+) -> None:
+    """Authorize admin endpoints with the shared PMMDS_ADMIN_TOKEN secret.
+
+    Raises:
+        HTTPException: 403 if no token is configured (endpoint disabled),
+            401 if the header is missing or wrong.
+    """
+    expected = settings.admin_token.get_secret_value() if settings.admin_token else ""
+    if not expected:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "message": "Admin endpoints are disabled: set PMMDS_ADMIN_TOKEN to enable them"
+            },
+        )
+    if x_admin_token is None or not secrets.compare_digest(
+        x_admin_token.encode(), expected.encode()
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail={"message": "Missing or invalid X-Admin-Token header"},
+        )
+
+
+@router.post(
+    "/model/reload",
+    status_code=status.HTTP_200_OK,
+    dependencies=[Depends(require_admin_token)],
+    responses={
+        401: {"description": "Missing or invalid X-Admin-Token"},
+        403: {"description": "Admin endpoints disabled (no PMMDS_ADMIN_TOKEN)"},
+        409: {"description": "A reload is already in progress"},
+        503: {"description": "Reload failed; the current model is still served"},
+    },
+)
 async def reload_model() -> dict[str, Any]:
     """Reload model from MLflow registry.
 
     Forces the API to fetch the latest production model.
-    Useful after a model promotion.
+    Useful after a model promotion. Requires the X-Admin-Token header.
 
     Returns:
         New model information.
     """
     from apps.api.models import get_model_loader
+    from apps.api.models.loader import ModelReloadInProgressError
 
     loader = get_model_loader()
-    old_info = loader.get_model_info()
+    old_info = await run_in_threadpool(loader.get_model_info)
     old_version = old_info.get("version", "unknown")
 
-    # Force reload. On failure the loader keeps serving the current model.
+    # Loading is slow and blocking, so it runs in a worker thread while the
+    # current model keeps serving. On failure the loader keeps the current model.
     try:
-        loader.reload()
+        await run_in_threadpool(loader.reload)
+    except ModelReloadInProgressError as e:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"message": "A model reload is already in progress"},
+        ) from e
     except RuntimeError as e:
         logger.error("model_reload_failed", error=str(e), current_version=old_version)
         raise HTTPException(
@@ -108,7 +153,7 @@ async def reload_model() -> dict[str, Any]:
             detail={"message": "Model reload failed", "current_version": old_version},
         ) from e
 
-    new_info = loader.get_model_info()
+    new_info = await run_in_threadpool(loader.get_model_info)
 
     # Record metrics
     metrics.record_model_reload(model_name=new_info.get("name", "unknown"))
