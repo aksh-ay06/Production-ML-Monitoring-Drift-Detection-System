@@ -14,8 +14,22 @@ from shared.data.dataset import TARGET_COLUMN
 CATEGORICAL_VALUES: dict[str, list[str | int]] = {
     "RatecodeID": [1, 2, 3, 4, 5, 6],
     "payment_type": [1, 2, 3, 4],
-    "pickup_borough": ["Manhattan", "Brooklyn", "Queens", "Bronx", "Staten Island", "EWR"],
-    "dropoff_borough": ["Manhattan", "Brooklyn", "Queens", "Bronx", "Staten Island", "EWR"],
+    "pickup_borough": [
+        "Manhattan",
+        "Brooklyn",
+        "Queens",
+        "Bronx",
+        "Staten Island",
+        "EWR",
+    ],
+    "dropoff_borough": [
+        "Manhattan",
+        "Brooklyn",
+        "Queens",
+        "Bronx",
+        "Staten Island",
+        "EWR",
+    ],
 }
 
 # Numeric feature constraints
@@ -201,4 +215,4 @@ def get_inference_feature_names() -> list[str]:
     Returns:
         List of feature names.
     """
-    return [name for name in FEATURE_EXPECTATIONS.keys() if name != TARGET_COLUMN]
+    return [name for name in FEATURE_EXPECTATIONS if name != TARGET_COLUMN]

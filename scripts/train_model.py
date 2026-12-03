@@ -82,10 +82,14 @@ def main(
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Train NYC taxi fare prediction model")
-    parser.add_argument("--train-path", type=str, default="data/processed/train.parquet")
+    parser.add_argument(
+        "--train-path", type=str, default="data/processed/train.parquet"
+    )
     parser.add_argument("--test-path", type=str, default="data/processed/test.parquet")
     parser.add_argument("--mlflow-uri", type=str, default="http://localhost:5000")
-    parser.add_argument("--no-promote", action="store_true", help="Skip promotion to production")
+    parser.add_argument(
+        "--no-promote", action="store_true", help="Skip promotion to production"
+    )
     args = parser.parse_args()
 
     main(

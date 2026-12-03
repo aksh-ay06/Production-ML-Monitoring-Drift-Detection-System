@@ -29,9 +29,6 @@ def run_monitoring(
         summary_hours: Hours for summary period.
     """
     from apps.monitor.service import DriftMonitorService
-    from shared.utils import get_logger
-
-    logger = get_logger(__name__)
 
     print("=" * 60)
     print("PMMDS Drift Monitoring")
@@ -45,7 +42,7 @@ def run_monitoring(
         summary = service.get_drift_summary(hours=summary_hours, model_name=model_name)
         print(json.dumps(summary, indent=2, default=str))
 
-        print(f"\nUnacknowledged Alerts:")
+        print("\nUnacknowledged Alerts:")
         print("-" * 40)
         alerts = service.get_unacknowledged_alerts()
         if alerts:
@@ -73,7 +70,9 @@ def run_monitoring(
             print("\n   Feature Details:")
             for fd in result.feature_drifts:
                 status = "⚠️" if fd.psi >= 0.2 else "✓"
-                print(f"     {status} {fd.feature_name}: PSI={fd.psi:.4f} ({fd.severity.value})")
+                print(
+                    f"     {status} {fd.feature_name}: PSI={fd.psi:.4f} ({fd.severity.value})"
+                )
         else:
             print("✅ No significant drift detected")
             print(f"   Max PSI: {result.max_psi:.4f}")

@@ -73,9 +73,11 @@ class DummyModel:
         Returns:
             Predicted fare amount.
         """
-        seed_value = hash(frozenset(
-            (k, v) for k, v in features.items() if not isinstance(v, (list, dict))
-        )) % (2**32)
+        seed_value = hash(
+            frozenset(
+                (k, v) for k, v in features.items() if not isinstance(v, (list, dict))
+            )
+        ) % (2**32)
         rng = random.Random(seed_value)
 
         # Base fare ($3.00) + per-mile rate ($2.50) + per-minute rate ($0.50)
@@ -94,7 +96,7 @@ class DummyModel:
         noise = rng.gauss(0, 1.0)
         fare = max(2.50, fare + noise)
 
-        return round(fare, 2)
+        return round(float(fare), 2)
 
 
 class MLflowModel:
@@ -176,7 +178,9 @@ class ModelLoader:
         self._model_name = model_name or settings.model_name
         self._model_alias = model_alias or settings.model_alias
         self._fallback_to_dummy = (
-            settings.model_fallback_to_dummy if fallback_to_dummy is None else fallback_to_dummy
+            settings.model_fallback_to_dummy
+            if fallback_to_dummy is None
+            else fallback_to_dummy
         )
         self._cached_model: Model | None = None
         self._model_load_time: float | None = None

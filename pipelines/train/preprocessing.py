@@ -1,6 +1,8 @@
 """Feature preprocessing pipeline using PySpark ML."""
 
-from pyspark.ml import Pipeline
+from typing import Any
+
+from pyspark.ml import Estimator, Pipeline, Transformer
 from pyspark.ml.feature import (
     OneHotEncoder,
     StringIndexer,
@@ -34,7 +36,7 @@ def create_spark_preprocessing_pipeline() -> Pipeline:
     Returns:
         PySpark ML Pipeline for preprocessing.
     """
-    stages = []
+    stages: list[Estimator[Any] | Transformer] = []
 
     # Index string categorical features
     indexed_cols = []

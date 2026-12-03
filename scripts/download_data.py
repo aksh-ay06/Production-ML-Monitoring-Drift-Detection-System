@@ -24,9 +24,9 @@ sys.path.insert(0, str(project_root))
 
 from pyspark.sql import SparkSession
 from pyspark.sql import functions as F
-from pyspark.sql.types import IntegerType, FloatType
+from pyspark.sql.types import FloatType, IntegerType
 
-from shared.data.dataset import sample_reference  # noqa: E402
+from shared.data.dataset import sample_reference
 from shared.data.locations import LOCATION_TO_BOROUGH
 from shared.utils import get_logger, setup_logging
 
@@ -34,7 +34,9 @@ setup_logging(log_level="INFO", json_format=False)
 logger = get_logger(__name__)
 
 # TLC Yellow Taxi Parquet files (2023 data by default for stability)
-TAXI_URL_TEMPLATE = "https://d37ci6vzurychx.cloudfront.net/trip-data/yellow_tripdata_{month}.parquet"
+TAXI_URL_TEMPLATE = (
+    "https://d37ci6vzurychx.cloudfront.net/trip-data/yellow_tripdata_{month}.parquet"
+)
 DEFAULT_MONTHS = ["2023-01", "2023-02"]
 
 EXPECTED_MIN_ROWS = 2_000_000
@@ -43,8 +45,7 @@ EXPECTED_MIN_ROWS = 2_000_000
 def create_spark_session() -> SparkSession:
     """Create a local Spark session for data processing."""
     return (
-        SparkSession.builder
-        .master("local[*]")
+        SparkSession.builder.master("local[*]")
         .appName("pmmds-data-prep")
         .config("spark.driver.memory", "4g")
         .config("spark.sql.parquet.int96RebaseModeInRead", "CORRECTED")
@@ -92,13 +93,16 @@ def download_and_process(
     # Read each file separately and normalize types before union
     # (TLC parquet files have inconsistent types for passenger_count across months)
     logger.info("reading_parquet_with_spark", files=len(parquet_paths))
-    from pyspark.sql.types import DoubleType
     from functools import reduce
+
+    from pyspark.sql.types import DoubleType
 
     dfs = []
     for p in parquet_paths:
         file_df = spark.read.parquet(p)
-        file_df = file_df.withColumn("passenger_count", F.col("passenger_count").cast(DoubleType()))
+        file_df = file_df.withColumn(
+            "passenger_count", F.col("passenger_count").cast(DoubleType())
+        )
         dfs.append(file_df)
     df = reduce(lambda a, b: a.unionByName(b, allowMissingColumns=True), dfs)
     initial_count = df.count()
@@ -115,16 +119,25 @@ def download_and_process(
         # Compute trip duration in minutes
         .withColumn(
             "trip_duration_minutes",
-            (F.unix_timestamp("tpep_dropoff_datetime") - F.unix_timestamp("tpep_pickup_datetime")) / 60.0,
+            (
+                F.unix_timestamp("tpep_dropoff_datetime")
+                - F.unix_timestamp("tpep_pickup_datetime")
+            )
+            / 60.0,
         )
         # Extract time features
         .withColumn("pickup_hour", F.hour("tpep_pickup_datetime").cast(IntegerType()))
-        .withColumn("pickup_day_of_week", F.dayofweek("tpep_pickup_datetime").cast(IntegerType()))
+        .withColumn(
+            "pickup_day_of_week",
+            F.dayofweek("tpep_pickup_datetime").cast(IntegerType()),
+        )
         .withColumn("pickup_month", F.month("tpep_pickup_datetime").cast(IntegerType()))
         # Binary features
         .withColumn(
             "is_weekend",
-            F.when(F.dayofweek("tpep_pickup_datetime").isin([1, 7]), 1).otherwise(0).cast(IntegerType()),
+            F.when(F.dayofweek("tpep_pickup_datetime").isin([1, 7]), 1)
+            .otherwise(0)
+            .cast(IntegerType()),
         )
         .withColumn(
             "is_rush_hour",
@@ -132,7 +145,9 @@ def download_and_process(
                 (F.hour("tpep_pickup_datetime").between(7, 9))
                 | (F.hour("tpep_pickup_datetime").between(16, 19)),
                 1,
-            ).otherwise(0).cast(IntegerType()),
+            )
+            .otherwise(0)
+            .cast(IntegerType()),
         )
         # Map location IDs to boroughs
         .withColumn("pickup_borough", borough_map[F.col("PULocationID")])
@@ -147,10 +162,14 @@ def download_and_process(
 
     # Filter outliers
     df = df.filter(
-        (F.col("trip_distance") >= 0.1) & (F.col("trip_distance") <= 100)
-        & (F.col("fare_amount") >= 2.5) & (F.col("fare_amount") <= 200)
-        & (F.col("trip_duration_minutes") >= 1) & (F.col("trip_duration_minutes") <= 180)
-        & (F.col("passenger_count") >= 1) & (F.col("passenger_count") <= 6)
+        (F.col("trip_distance") >= 0.1)
+        & (F.col("trip_distance") <= 100)
+        & (F.col("fare_amount") >= 2.5)
+        & (F.col("fare_amount") <= 200)
+        & (F.col("trip_duration_minutes") >= 1)
+        & (F.col("trip_duration_minutes") <= 180)
+        & (F.col("passenger_count") >= 1)
+        & (F.col("passenger_count") <= 6)
         & (F.col("pickup_borough").isNotNull())
         & (F.col("dropoff_borough").isNotNull())
         & (F.col("RatecodeID").between(1, 6))
@@ -158,7 +177,9 @@ def download_and_process(
     )
 
     filtered_count = df.count()
-    logger.info("after_filtering", count=filtered_count, removed=initial_count - filtered_count)
+    logger.info(
+        "after_filtering", count=filtered_count, removed=initial_count - filtered_count
+    )
 
     # Select only the features and target we need
     feature_columns = [
@@ -215,7 +236,9 @@ def download_and_process(
     reference_path = processed_dir / "reference.csv"
     reference_sample = sample_reference(train_pd)
     reference_sample.to_csv(str(reference_path), index=False)
-    logger.info("reference_data_saved", path=str(reference_path), rows=len(reference_sample))
+    logger.info(
+        "reference_data_saved", path=str(reference_path), rows=len(reference_sample)
+    )
 
     return train_path, test_path, reference_path
 
@@ -241,7 +264,9 @@ def main(
     ).exists()
     if already_built and not force:
         logger.info("processed_data_exists", path=str(processed_dir))
-        logger.info("hint", message="Pass --force (optionally with --months) to rebuild")
+        logger.info(
+            "hint", message="Pass --force (optionally with --months) to rebuild"
+        )
         return
 
     spark = create_spark_session()
@@ -258,7 +283,9 @@ def main(
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Download and prepare NYC Yellow Taxi dataset")
+    parser = argparse.ArgumentParser(
+        description="Download and prepare NYC Yellow Taxi dataset"
+    )
     parser.add_argument(
         "--output-dir",
         type=str,

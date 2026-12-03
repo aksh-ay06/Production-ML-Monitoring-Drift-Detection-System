@@ -33,13 +33,18 @@ def _frames(n_drifted: int, n_total: int = 5) -> tuple[pd.DataFrame, pd.DataFram
     rng = np.random.default_rng(0)
     ref = pd.DataFrame({f"f{i}": rng.normal(0, 1, 2000) for i in range(n_total)})
     cur = pd.DataFrame(
-        {f"f{i}": rng.normal(5 if i < n_drifted else 0, 1, 2000) for i in range(n_total)}
+        {
+            f"f{i}": rng.normal(5 if i < n_drifted else 0, 1, 2000)
+            for i in range(n_total)
+        }
     )
     return ref, cur
 
 
 def _metrics() -> DriftMetrics:
-    return DriftMetrics(numeric_features=[f"f{i}" for i in range(5)], min_drift_features=3)
+    return DriftMetrics(
+        numeric_features=[f"f{i}" for i in range(5)], min_drift_features=3
+    )
 
 
 def test_prediction_drift_does_not_count_toward_feature_threshold() -> None:
@@ -49,7 +54,10 @@ def test_prediction_drift_does_not_count_toward_feature_threshold() -> None:
     same_preds = rng.normal(15, 3, 2000)
 
     result = _metrics().detect_drift(
-        ref, cur, reference_predictions=same_preds, current_predictions=same_preds.copy()
+        ref,
+        cur,
+        reference_predictions=same_preds,
+        current_predictions=same_preds.copy(),
     )
 
     assert "prediction" not in result.features_with_drift
@@ -83,7 +91,9 @@ def test_prediction_drift_alone_is_its_own_trigger() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_prediction_log_includes_raw_time_features(sample_features: dict[str, Any]) -> None:
+def test_prediction_log_includes_raw_time_features(
+    sample_features: dict[str, Any],
+) -> None:
     stats = _compute_numeric_stats(sample_features)
     assert stats["pickup_hour"] == sample_features["pickup_hour"]
     assert stats["pickup_day_of_week"] == sample_features["pickup_day_of_week"]
@@ -270,7 +280,9 @@ def test_challenger_version_comes_from_its_run(retrain_service: Any) -> None:
     client.search_model_versions.assert_called_once_with("run_id='run-abc'")
 
 
-def test_unchanged_training_data_is_detected(retrain_service: Any, tmp_path: Any) -> None:
+def test_unchanged_training_data_is_detected(
+    retrain_service: Any, tmp_path: Any
+) -> None:
     from shared.data.dataset import compute_file_fingerprint
 
     train = tmp_path / "train.parquet"
@@ -299,7 +311,9 @@ def test_unchanged_training_data_is_detected(retrain_service: Any, tmp_path: Any
 def test_drift_retrain_skips_without_new_data(retrain_service: Any) -> None:
     with (
         patch.object(
-            retrain_service, "check_drift_trigger", return_value=(True, {"run_id": "d1"})
+            retrain_service,
+            "check_drift_trigger",
+            return_value=(True, {"run_id": "d1"}),
         ),
         patch.object(
             retrain_service, "check_new_training_data", return_value=(False, "aa", "aa")

@@ -63,8 +63,8 @@ class TestHistogram:
         buckets = (0.1, 0.5, 1.0, 5.0)
         hist = Histogram("test_histogram", "test", buckets=buckets)
         hist.observe(0.05)  # <= 0.1
-        hist.observe(0.3)   # <= 0.5
-        hist.observe(2.0)   # <= 5.0
+        hist.observe(0.3)  # <= 0.5
+        hist.observe(2.0)  # <= 5.0
         hist.observe(10.0)  # > all buckets
         key = ()
         assert hist._totals[key] == 4

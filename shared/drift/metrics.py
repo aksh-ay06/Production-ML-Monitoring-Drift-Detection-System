@@ -5,7 +5,8 @@ and JS divergence for numeric and categorical features.
 """
 
 from dataclasses import dataclass, field
-from enum import Enum
+from datetime import UTC
+from enum import StrEnum
 from typing import Any
 
 import numpy as np
@@ -16,7 +17,7 @@ from shared.utils import get_logger
 logger = get_logger(__name__)
 
 
-class DriftSeverity(str, Enum):
+class DriftSeverity(StrEnum):
     """Drift severity levels based on PSI thresholds."""
 
     NONE = "none"  # PSI < 0.1
@@ -122,7 +123,9 @@ def compute_psi(
     """
     # Handle edge cases
     if len(reference) == 0 or len(current) == 0:
-        logger.warning("psi_empty_data", reference_len=len(reference), current_len=len(current))
+        logger.warning(
+            "psi_empty_data", reference_len=len(reference), current_len=len(current)
+        )
         return 0.0
 
     # Remove NaN values
@@ -354,7 +357,9 @@ class DriftMetrics:
         self.n_bins = n_bins
         self.min_drift_features = min_drift_features
         self.prediction_psi_threshold = (
-            psi_threshold if prediction_psi_threshold is None else prediction_psi_threshold
+            psi_threshold
+            if prediction_psi_threshold is None
+            else prediction_psi_threshold
         )
 
     def compute_feature_drift(
@@ -430,7 +435,9 @@ class DriftMetrics:
         Returns:
             FeatureDrift for predictions.
         """
-        psi = compute_psi(reference_predictions, current_predictions, n_bins=self.n_bins)
+        psi = compute_psi(
+            reference_predictions, current_predictions, n_bins=self.n_bins
+        )
 
         return FeatureDrift(
             feature_name="prediction",
@@ -466,9 +473,9 @@ class DriftMetrics:
         Returns:
             DriftResult with all metrics.
         """
-        from datetime import datetime, timezone
+        from datetime import datetime
 
-        timestamp = timestamp or datetime.now(timezone.utc).isoformat()
+        timestamp = timestamp or datetime.now(UTC).isoformat()
         ref_start, ref_end = reference_window or ("", "")
         cur_start, cur_end = current_window or ("", "")
 
@@ -485,9 +492,7 @@ class DriftMetrics:
         # Input features with significant drift. Prediction drift is tracked
         # separately so it cannot pad the input-feature count.
         features_with_drift = [
-            fd.feature_name
-            for fd in feature_drifts
-            if fd.psi >= self.psi_threshold
+            fd.feature_name for fd in feature_drifts if fd.psi >= self.psi_threshold
         ]
 
         prediction_drift_detected = bool(

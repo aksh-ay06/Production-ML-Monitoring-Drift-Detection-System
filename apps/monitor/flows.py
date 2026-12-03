@@ -230,10 +230,7 @@ def scheduled_drift_monitor_flow() -> dict[str, Any]:
             f"Alerts: {result['unacknowledged_alerts']}"
         )
     else:
-        logger.info(
-            f"SCHEDULED CHECK: No drift. "
-            f"Model: {result['model_name']}"
-        )
+        logger.info(f"SCHEDULED CHECK: No drift. " f"Model: {result['model_name']}")
 
     return result
 

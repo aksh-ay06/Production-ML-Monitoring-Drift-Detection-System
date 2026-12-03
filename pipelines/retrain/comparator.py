@@ -194,7 +194,9 @@ class ModelComparator:
 
         # MAPE
         mask = actual > 0
-        mape = float(np.mean(np.abs((actual[mask] - predicted[mask]) / actual[mask])) * 100)
+        mape = float(
+            np.mean(np.abs((actual[mask] - predicted[mask]) / actual[mask])) * 100
+        )
 
         metrics = ModelMetrics(
             rmse=rmse,
@@ -330,9 +332,7 @@ class ModelComparator:
 
         # Final decision
         should_promote = (
-            challenger_validation_passed
-            and metric_improved
-            and latency_acceptable
+            challenger_validation_passed and metric_improved and latency_acceptable
         )
 
         if should_promote:

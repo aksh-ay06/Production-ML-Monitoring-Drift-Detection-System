@@ -11,7 +11,7 @@ Coordinates the full retraining workflow:
 import hashlib
 import time
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx
@@ -108,12 +108,12 @@ class RetrainingService:
 
     def _generate_run_id(self) -> str:
         """Generate unique run ID."""
-        timestamp = datetime.now(timezone.utc).isoformat()
+        timestamp = datetime.now(UTC).isoformat()
         return hashlib.sha256(timestamp.encode()).hexdigest()[:16]
 
     def _generate_decision_id(self) -> str:
         """Generate unique decision ID."""
-        timestamp = datetime.now(timezone.utc).isoformat()
+        timestamp = datetime.now(UTC).isoformat()
         return hashlib.sha256(f"decision-{timestamp}".encode()).hexdigest()[:16]
 
     def check_drift_trigger(self) -> tuple[bool, dict[str, Any] | None]:
@@ -124,9 +124,9 @@ class RetrainingService:
         """
         with Session(self.engine) as session:
             # Get most recent drift detection
-            query = select(DriftMetricDB).order_by(
-                DriftMetricDB.timestamp.desc()
-            ).limit(1)
+            query = (
+                select(DriftMetricDB).order_by(DriftMetricDB.timestamp.desc()).limit(1)
+            )
             result = session.execute(query).scalar_one_or_none()
 
             if result is None:
@@ -278,8 +278,11 @@ class RetrainingService:
         # (not "the highest version", which is wrong under string ordering
         # and under concurrent training runs)
         client = mlflow.MlflowClient()
-        versions = client.search_model_versions(f"run_id='{mlflow_run_id}'")
-        versions = [v for v in versions if v.name == self.config.model_name]
+        versions = [
+            v
+            for v in client.search_model_versions(f"run_id='{mlflow_run_id}'")
+            if v.name == self.config.model_name
+        ]
         if not versions:
             raise RuntimeError(
                 f"No version of '{self.config.model_name}' registered for run {mlflow_run_id}"
@@ -408,10 +411,12 @@ class RetrainingService:
         """
         record = RetrainingRunDB(
             run_id=run_id,
-            timestamp=datetime.now(timezone.utc),
+            timestamp=datetime.now(UTC),
             trigger_type=trigger_type,
             drift_run_id=drift_info.get("run_id") if drift_info else None,
-            drift_features=drift_info.get("features_with_drift", []) if drift_info else [],
+            drift_features=(
+                drift_info.get("features_with_drift", []) if drift_info else []
+            ),
             drift_max_psi=drift_info.get("max_psi") if drift_info else None,
             mlflow_run_id=mlflow_run_id,
             model_version=model_version,
@@ -475,7 +480,7 @@ class RetrainingService:
         """
         record = PromotionDecisionDB(
             decision_id=decision_id,
-            timestamp=datetime.now(timezone.utc),
+            timestamp=datetime.now(UTC),
             trigger_type=trigger_type,
             drift_run_id=drift_run_id,
             champion_model_name=self.config.model_name,
@@ -696,9 +701,11 @@ class RetrainingService:
             List of decision dictionaries.
         """
         with Session(self.engine) as session:
-            query = select(PromotionDecisionDB).order_by(
-                PromotionDecisionDB.timestamp.desc()
-            ).limit(limit)
+            query = (
+                select(PromotionDecisionDB)
+                .order_by(PromotionDecisionDB.timestamp.desc())
+                .limit(limit)
+            )
             results = session.execute(query).scalars().all()
 
         return [

@@ -40,10 +40,7 @@ def load_dataset(path: str | Path) -> pd.DataFrame:
         Loaded DataFrame.
     """
     path = Path(path)
-    if path.suffix == ".parquet":
-        df = pd.read_parquet(path)
-    else:
-        df = pd.read_csv(path)
+    df = pd.read_parquet(path) if path.suffix == ".parquet" else pd.read_csv(path)
     logger.info("dataset_loaded", path=str(path), rows=len(df), columns=len(df.columns))
     return df
 

@@ -24,23 +24,27 @@ class DriftConfig:
     min_features_for_retrain: int = 3
 
     # Numeric features to monitor (continuous values stored in stats)
-    numeric_features: list[str] = field(default_factory=lambda: [
-        "trip_distance",
-        "trip_duration_minutes",
-        "passenger_count",
-        "pickup_hour",
-        "pickup_day_of_week",
-        "is_weekend",
-        "is_rush_hour",
-    ])
+    numeric_features: list[str] = field(
+        default_factory=lambda: [
+            "trip_distance",
+            "trip_duration_minutes",
+            "passenger_count",
+            "pickup_hour",
+            "pickup_day_of_week",
+            "is_weekend",
+            "is_rush_hour",
+        ]
+    )
 
     # Categorical features to monitor
-    categorical_features: list[str] = field(default_factory=lambda: [
-        "pickup_borough",
-        "dropoff_borough",
-        "RatecodeID",
-        "payment_type",
-    ])
+    categorical_features: list[str] = field(
+        default_factory=lambda: [
+            "pickup_borough",
+            "dropoff_borough",
+            "RatecodeID",
+            "payment_type",
+        ]
+    )
 
     # Prediction drift monitoring
     monitor_prediction_drift: bool = True

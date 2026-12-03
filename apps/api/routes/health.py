@@ -1,6 +1,7 @@
 """Health check endpoints."""
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+from typing import Any
 
 from fastapi import APIRouter, HTTPException, Response, status
 from pydantic import BaseModel
@@ -54,7 +55,7 @@ async def health_check(response: Response) -> HealthResponse:
 
     return HealthResponse(
         status=health_status,
-        timestamp=datetime.now(timezone.utc).isoformat(),
+        timestamp=datetime.now(UTC).isoformat(),
         version=settings.api_version,
         database=db_status,
     )
@@ -70,7 +71,7 @@ async def readiness_check() -> dict[str, str]:
 
 
 @router.get("/model", status_code=status.HTTP_200_OK)
-async def model_info() -> dict:
+async def model_info() -> dict[str, Any]:
     """Get information about the currently loaded model.
 
     Returns model name, version, and source.
@@ -82,7 +83,7 @@ async def model_info() -> dict:
 
 
 @router.post("/model/reload", status_code=status.HTTP_200_OK)
-async def reload_model() -> dict:
+async def reload_model() -> dict[str, Any]:
     """Reload model from MLflow registry.
 
     Forces the API to fetch the latest production model.

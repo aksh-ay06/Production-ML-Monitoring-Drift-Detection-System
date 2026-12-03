@@ -5,8 +5,7 @@ from typing import Any
 from prefect import flow, get_run_logger, task
 
 from apps.monitor.flows import monitor_drift_flow
-from pipelines.retrain.service import RetrainingConfig, RetrainingService
-from shared.config import get_settings
+from pipelines.retrain.service import RetrainingService
 
 
 @task(
@@ -14,7 +13,9 @@ from shared.config import get_settings
     retries=2,
     retry_delay_seconds=30,
 )
-def check_drift_threshold(service: RetrainingService) -> tuple[bool, dict[str, Any] | None]:
+def check_drift_threshold(
+    service: RetrainingService,
+) -> tuple[bool, dict[str, Any] | None]:
     """Check if drift threshold exceeded.
 
     Args:
@@ -26,7 +27,7 @@ def check_drift_threshold(service: RetrainingService) -> tuple[bool, dict[str, A
     logger = get_run_logger()
     should_retrain, drift_info = service.check_drift_trigger()
 
-    if should_retrain:
+    if should_retrain and drift_info:
         logger.warning(
             f"Drift threshold exceeded! "
             f"Features: {drift_info['features_with_drift']}, "
@@ -100,10 +101,13 @@ def compare_and_promote(
     # Reconstruct metrics object for comparison
     from pipelines.train.trainer import TrainingMetrics
 
-    metrics = TrainingMetrics(**{
-        k: v for k, v in challenger_metrics.items()
-        if k in TrainingMetrics.__dataclass_fields__
-    })
+    metrics = TrainingMetrics(
+        **{
+            k: v
+            for k, v in challenger_metrics.items()
+            if k in TrainingMetrics.__dataclass_fields__
+        }
+    )
 
     comparison = service.compare_and_promote(
         challenger_version=challenger_version,
@@ -122,39 +126,6 @@ def compare_and_promote(
         )
 
     return comparison.to_dict()
-
-
-@task(name="record-results")
-def record_results(
-    service: RetrainingService,
-    run_id: str,
-    trigger_type: str,
-    drift_info: dict[str, Any] | None,
-    mlflow_run_id: str,
-    challenger_version: str,
-    challenger_metrics: dict[str, Any],
-    comparison: dict[str, Any],
-) -> None:
-    """Record retraining results in database.
-
-    Args:
-        service: Retraining service.
-        run_id: Retraining run ID.
-        trigger_type: Trigger type.
-        drift_info: Drift info.
-        mlflow_run_id: MLflow run ID.
-        challenger_version: Challenger version.
-        challenger_metrics: Metrics dict.
-        comparison: Comparison result dict.
-    """
-    logger = get_run_logger()
-
-    # This is handled by the service.run_retraining method
-    # but we log for visibility
-    logger.info(
-        f"Results recorded: run_id={run_id}, "
-        f"promoted={comparison['should_promote']}"
-    )
 
 
 @flow(
@@ -183,7 +154,9 @@ def retrain_and_promote_flow(
         Flow result dictionary.
     """
     logger = get_run_logger()
-    logger.info(f"Starting retrain-and-promote flow (trigger={trigger_type}, force={force})")
+    logger.info(
+        f"Starting retrain-and-promote flow (trigger={trigger_type}, force={force})"
+    )
 
     # Initialize service
     service = RetrainingService()

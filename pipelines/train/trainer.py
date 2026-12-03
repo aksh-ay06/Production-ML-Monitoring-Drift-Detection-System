@@ -9,6 +9,7 @@ from typing import Any
 import mlflow
 import mlflow.spark
 import numpy as np
+import pandas as pd
 from pyspark.ml import Pipeline, PipelineModel
 from pyspark.ml.evaluation import RegressionEvaluator
 from pyspark.ml.regression import GBTRegressor
@@ -106,8 +107,7 @@ class TaxiFareTrainer:
         os.environ["PYSPARK_DRIVER_PYTHON"] = sys.executable
 
         return (
-            SparkSession.builder
-            .master(settings.spark_master)
+            SparkSession.builder.master(settings.spark_master)
             .appName(settings.spark_app_name)
             .config("spark.driver.memory", settings.spark_driver_memory)
             .config("spark.pyspark.python", sys.executable)
@@ -150,11 +150,15 @@ class TaxiFareTrainer:
         r2 = r2_eval.evaluate(predictions)
 
         # MAPE (computed manually from predictions)
-        pred_pd = predictions.select(TARGET_COLUMN, "prediction").toPandas()
+        pred_pd: pd.DataFrame = predictions.select(
+            TARGET_COLUMN, "prediction"
+        ).toPandas()
         actual = pred_pd[TARGET_COLUMN].values
         predicted = pred_pd["prediction"].values
         mask = actual > 0
-        mape = float(np.mean(np.abs((actual[mask] - predicted[mask]) / actual[mask])) * 100)
+        mape = float(
+            np.mean(np.abs((actual[mask] - predicted[mask]) / actual[mask])) * 100
+        )
 
         metrics = TrainingMetrics(
             rmse=rmse,
@@ -217,7 +221,9 @@ class TaxiFareTrainer:
                 raise ValueError(
                     f"Training data validation failed: {train_validation.errors}"
                 )
-            logger.info("training_data_validated", warnings=len(train_validation.warnings))
+            logger.info(
+                "training_data_validated", warnings=len(train_validation.warnings)
+            )
 
             test_validation = validate_dataframe(test_pd, include_target=True)
             if not test_validation.success:
@@ -269,9 +275,7 @@ class TaxiFareTrainer:
                 seed=self.config.seed,
             )
 
-            full_pipeline = Pipeline(
-                stages=preprocessing_pipeline.getStages() + [gbt]
-            )
+            full_pipeline = Pipeline(stages=preprocessing_pipeline.getStages() + [gbt])
 
             # Train
             logger.info("training_started", train_samples=train_spark.count())
@@ -333,7 +337,9 @@ class TaxiFareTrainer:
 
         return pipeline_model, metrics, run_id
 
-    def promote_to_production(self, model_name: str, version: int | None = None) -> None:
+    def promote_to_production(
+        self, model_name: str, version: int | None = None
+    ) -> None:
         """Promote model version to production stage.
 
         Args:

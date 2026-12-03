@@ -19,7 +19,6 @@ from sqlalchemy.orm import sessionmaker
 
 from apps.api.db.models import Base
 
-
 # Test database URL (SQLite for testing)
 TEST_DATABASE_URL = "sqlite+aiosqlite:///:memory:"
 
@@ -32,9 +31,7 @@ async def test_db() -> AsyncGenerator[AsyncSession, None]:
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
 
-    async_session = sessionmaker(
-        engine, class_=AsyncSession, expire_on_commit=False
-    )
+    async_session = sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
 
     async with async_session() as session:
         yield session
@@ -60,8 +57,9 @@ async def client(test_db: AsyncSession) -> AsyncGenerator[AsyncClient, None]:
         yield
 
     from fastapi import FastAPI
-    from apps.api.routes import health_router, metrics_router, predict_router
+
     from apps.api.middleware import MetricsMiddleware, RequestLoggingMiddleware
+    from apps.api.routes import health_router, metrics_router, predict_router
 
     test_app = FastAPI(
         title="PMMDS Inference API",

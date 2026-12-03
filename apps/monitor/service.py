@@ -6,7 +6,7 @@ to detect feature and prediction drift for NYC Yellow Taxi fare prediction.
 
 import hashlib
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -78,7 +78,7 @@ class DriftMonitorService:
 
     def _generate_run_id(self) -> str:
         """Generate unique run ID for this monitoring run."""
-        timestamp = datetime.now(timezone.utc).isoformat()
+        timestamp = datetime.now(UTC).isoformat()
         return hashlib.sha256(timestamp.encode()).hexdigest()[:16]
 
     def _severity_from_psi(self, max_psi: float) -> DriftSeverity:
@@ -210,7 +210,9 @@ class DriftMonitorService:
 
         missing = [f for f in ALL_FEATURES if f not in reference_df.columns]
         if missing:
-            logger.warning("prediction_drift_skipped", reason="missing features", missing=missing)
+            logger.warning(
+                "prediction_drift_skipped", reason="missing features", missing=missing
+            )
             return None
 
         cache_path = (
@@ -218,7 +220,8 @@ class DriftMonitorService:
             / f"{model_name}_v{model_version}_reference_predictions.npy"
         )
         if cache_path.exists():
-            return np.load(cache_path)
+            cached: np.ndarray = np.load(cache_path)
+            return cached
 
         try:
             import mlflow
@@ -232,7 +235,9 @@ class DriftMonitorService:
             X["payment_type"] = X["payment_type"].astype(str)
 
             # Same floor the API applies to served predictions
-            preds = np.maximum(np.asarray(model.predict(X), dtype=float), 2.50)
+            preds: np.ndarray = np.maximum(
+                np.asarray(model.predict(X), dtype=float), 2.50
+            )
         except Exception as e:
             logger.warning(
                 "prediction_drift_skipped",
@@ -268,7 +273,7 @@ class DriftMonitorService:
         settings = get_settings()
         model_name = model_name or settings.model_name
 
-        end_time = datetime.now(timezone.utc)
+        end_time = datetime.now(UTC)
         start_time = end_time - timedelta(hours=window_hours)
 
         query = text("""
@@ -367,10 +372,12 @@ class DriftMonitorService:
         """
         settings = get_settings()
         model_name = model_name or settings.model_name
-        model_version, model_run_id = self.resolve_model_version(model_name, model_version)
+        model_version, model_run_id = self.resolve_model_version(
+            model_name, model_version
+        )
 
         run_id = self._generate_run_id()
-        timestamp = datetime.now(timezone.utc)
+        timestamp = datetime.now(UTC)
 
         logger.info(
             "drift_detection_started",
@@ -403,11 +410,13 @@ class DriftMonitorService:
 
             # Find common features between reference and current
             numeric_features = [
-                f for f in self.config.numeric_features
+                f
+                for f in self.config.numeric_features
                 if f in ref_full.columns and f in current_df.columns
             ]
             categorical_features = [
-                f for f in self.config.categorical_features
+                f
+                for f in self.config.categorical_features
                 if f in ref_full.columns and f in current_df.columns
             ]
 
@@ -494,8 +503,7 @@ class DriftMonitorService:
         current_end = datetime.fromisoformat(window_meta["end_time"])
 
         feature_details = {
-            fd.feature_name: fd.to_dict()
-            for fd in drift_result.feature_drifts
+            fd.feature_name: fd.to_dict() for fd in drift_result.feature_drifts
         }
 
         db_record = DriftMetricDB(
@@ -592,13 +600,17 @@ class DriftMonitorService:
         settings = get_settings()
         model_name = model_name or settings.model_name
 
-        since = datetime.now(timezone.utc) - timedelta(hours=hours)
+        since = datetime.now(UTC) - timedelta(hours=hours)
 
         with Session(self.engine) as session:
-            query = select(DriftMetricDB).where(
-                DriftMetricDB.timestamp >= since,
-                DriftMetricDB.model_name == model_name,
-            ).order_by(DriftMetricDB.timestamp.desc())
+            query = (
+                select(DriftMetricDB)
+                .where(
+                    DriftMetricDB.timestamp >= since,
+                    DriftMetricDB.model_name == model_name,
+                )
+                .order_by(DriftMetricDB.timestamp.desc())
+            )
 
             results = session.execute(query).scalars().all()
 
@@ -635,9 +647,11 @@ class DriftMonitorService:
     def get_unacknowledged_alerts(self) -> list[dict[str, Any]]:
         """Get all unacknowledged drift alerts."""
         with Session(self.engine) as session:
-            query = select(DriftAlertDB).where(
-                DriftAlertDB.acknowledged == False  # noqa: E712
-            ).order_by(DriftAlertDB.created_at.desc())
+            query = (
+                select(DriftAlertDB)
+                .where(DriftAlertDB.acknowledged == False)  # noqa: E712
+                .order_by(DriftAlertDB.created_at.desc())
+            )
 
             results = session.execute(query).scalars().all()
 
