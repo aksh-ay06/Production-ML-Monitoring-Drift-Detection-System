@@ -76,28 +76,39 @@ class TestMetricsRegistry:
     def test_record_prediction(self) -> None:
         """Test recording a prediction metric."""
         registry = MetricsRegistry()
-        registry.record_prediction(
-            model_name="nyc-taxi-fare",
-            model_version="1",
-            prediction=15,
-            latency_seconds=0.012,
+        registry.reset()
+        for fare in (15.37, 15.41, 88.02):
+            registry.record_prediction(
+                model_name="nyc-taxi-fare",
+                model_version="1",
+                predicted_fare=fare,
+                latency_seconds=0.012,
+            )
+
+        assert (
+            registry.predictions_total.get(
+                model_name="nyc-taxi-fare", model_version="1"
+            )
+            == 3
         )
-        # Should not raise
+        output = registry.to_prometheus()
+        # One series per model version, never one per predicted value
+        assert (
+            'pmmds_predictions_total{model_name="nyc-taxi-fare",model_version="1"} 3.0'
+            in output
+        )
+        assert "prediction=" not in output
+        assert (
+            'pmmds_predicted_fare_dollars_bucket{model_name="nyc-taxi-fare",'
+            'model_version="1",le="20.0"} 2' in output
+        )
 
-    def test_record_drift_check(self) -> None:
-        """Test recording drift check metrics."""
-        registry = MetricsRegistry()
-        registry.record_drift_check(model_name="nyc-taxi-fare")
-
-    def test_record_drift_event(self) -> None:
-        """Test recording drift event."""
-        registry = MetricsRegistry()
-        registry.record_drift_event(drift_type="feature", severity="medium")
-
-    def test_record_retraining(self) -> None:
-        """Test recording retraining event."""
-        registry = MetricsRegistry()
-        registry.record_retraining(trigger_type="drift", outcome="success")
+    def test_label_values_are_escaped(self) -> None:
+        """Quotes, backslashes and newlines must not break the exposition format."""
+        counter = Counter("test_counter", "test", labels=["endpoint"])
+        counter.inc(endpoint='a"b\\c\nd')
+        expected = r'test_counter{endpoint="a\"b\\c\nd"} 1.0'
+        assert expected in counter.to_prometheus()
 
     def test_prometheus_format(self) -> None:
         """Test Prometheus exposition format output."""
@@ -105,7 +116,7 @@ class TestMetricsRegistry:
         registry.record_prediction(
             model_name="nyc-taxi-fare",
             model_version="1",
-            prediction=12,
+            predicted_fare=12.5,
             latency_seconds=0.01,
         )
         output = registry.to_prometheus()

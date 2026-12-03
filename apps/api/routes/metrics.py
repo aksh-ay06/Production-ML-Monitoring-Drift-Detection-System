@@ -1,10 +1,13 @@
-"""Metrics endpoint and middleware for observability."""
+"""Metrics endpoints for observability."""
 
 from typing import Any
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from fastapi.responses import PlainTextResponse
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from apps.api.db import get_db_session
+from apps.api.db_metrics import collect_operational_metrics
 from shared.utils.metrics import get_metrics
 
 router = APIRouter(tags=["observability"])
@@ -20,19 +23,23 @@ router = APIRouter(tags=["observability"])
         },
     },
 )
-async def metrics_prometheus() -> PlainTextResponse:
+async def metrics_prometheus(
+    db: AsyncSession = Depends(get_db_session),
+) -> PlainTextResponse:
     """Prometheus metrics endpoint.
 
-    Returns all application metrics in Prometheus exposition format.
-    Compatible with Prometheus scraping.
+    Request/prediction metrics are this worker's in-process counters (the
+    API image runs a single uvicorn worker). Drift, retraining and promotion
+    metrics are read from Postgres, where the monitor and retrain jobs
+    record them.
 
     Returns:
         Prometheus-formatted metrics text.
     """
-    metrics = get_metrics()
+    operational = await collect_operational_metrics(db)
     return PlainTextResponse(
-        content=metrics.to_prometheus(),
-        media_type="text/plain; charset=utf-8",
+        content=get_metrics().to_prometheus() + "\n" + operational.to_prometheus(),
+        media_type="text/plain; version=0.0.4; charset=utf-8",
     )
 
 
@@ -44,14 +51,13 @@ async def metrics_prometheus() -> PlainTextResponse:
         },
     },
 )
-async def metrics_json() -> dict[str, Any]:
+async def metrics_json(db: AsyncSession = Depends(get_db_session)) -> dict[str, Any]:
     """JSON metrics endpoint.
 
-    Returns all application metrics in JSON format for easier
-    programmatic consumption and debugging.
+    Same data as /metrics, for programmatic consumption and debugging.
 
     Returns:
         Dictionary with all metrics.
     """
-    metrics = get_metrics()
-    return metrics.to_dict()
+    operational = await collect_operational_metrics(db)
+    return {**get_metrics().to_dict(), **operational.to_dict()}

@@ -65,6 +65,7 @@ migrate:
 	psql -h localhost -U pmmds -d pmmds -f infra/sql/init.sql
 	psql -h localhost -U pmmds -d pmmds -f infra/sql/002_drift_monitoring.sql
 	psql -h localhost -U pmmds -d pmmds -f infra/sql/003_retraining.sql
+	psql -h localhost -U pmmds -d pmmds -f infra/sql/004_taxi_migration.sql
 
 clean:
 	cd infra/compose && docker compose down -v

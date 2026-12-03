@@ -20,10 +20,9 @@ from apps.monitor.db import DriftAlertDB, DriftMetricDB, MonitorBase
 from shared.config import get_settings
 from shared.data.dataset import ALL_FEATURES, load_dataset
 from shared.drift.metrics import DriftMetrics, DriftResult, DriftSeverity
-from shared.utils import get_logger, get_metrics
+from shared.utils import get_logger
 
 logger = get_logger(__name__)
-app_metrics = get_metrics()
 
 
 class DriftMonitorService:
@@ -459,15 +458,6 @@ class DriftMonitorService:
                     run_id=run_id,
                     timestamp=timestamp,
                     drift_result=drift_result,
-                )
-
-            # Record drift metrics for observability
-            app_metrics.record_drift_check(model_name=model_name)
-            if drift_result.drift_detected:
-                sev = self._severity_from_psi(drift_result.max_psi)
-                app_metrics.record_drift_event(
-                    drift_type="feature",
-                    severity=sev.value,
                 )
 
             logger.info(

@@ -73,7 +73,11 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
 
-    # Metrics middleware (must be added first to capture all requests)
+    # Starlette wraps middleware in reverse order of addition: the last one
+    # added is outermost. Metrics is added first, so it is innermost and runs
+    # inside RequestLoggingMiddleware (its logs carry the bound request_id).
+    # CORS preflights are answered by the outer CORS middleware and are not
+    # counted.
     app.add_middleware(
         MetricsMiddleware,
         exclude_paths=[

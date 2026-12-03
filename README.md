@@ -290,10 +290,14 @@ make monitor                                         # Detect drift
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| `PMMDS_DRIFT_PSI_THRESHOLD` | 0.2 | PSI threshold per feature |
-| `PMMDS_DRIFT_MIN_DRIFT_FEATURES` | 3 | Min features to trigger alert |
+| `PMMDS_DRIFT_PSI_THRESHOLD` | 0.2 | PSI above which a feature counts as drifted |
+| `PMMDS_DRIFT_MIN_DRIFT_FEATURES` | 3 | Drifted features needed to flag drift and trigger retraining |
+| `PMMDS_DRIFT_PREDICTION_PSI_THRESHOLD` | 0.15 | Prediction PSI that flags drift on its own |
 | `PMMDS_DRIFT_CURRENT_WINDOW_HOURS` | 24 | Recent data window |
 | `PMMDS_DRIFT_MIN_SAMPLES_REQUIRED` | 100 | Minimum samples needed |
+
+The monitor and the retraining pipeline read the same settings, so a drift
+check and the retrain decision always agree.
 
 ## Automated Retraining
 
@@ -371,10 +375,21 @@ python scripts/retrain.py --decisions  # View recent decisions
 | Metric | Type | Description |
 |--------|------|-------------|
 | `pmmds_requests_total` | Counter | Total HTTP requests |
-| `pmmds_predictions_total` | Counter | Total predictions |
+| `pmmds_predictions_total` | Counter | Predictions per model name/version |
+| `pmmds_predicted_fare_dollars` | Histogram | Distribution of predicted fares |
 | `pmmds_prediction_latency_seconds` | Histogram | Model inference latency |
-| `pmmds_drift_events_total` | Counter | Drift detection events |
-| `pmmds_retraining_runs_total` | Counter | Retraining runs |
+| `pmmds_drift_checks` / `pmmds_drift_checks_with_drift` | Gauge | Drift checks recorded, and those that found drift |
+| `pmmds_drift_last_max_psi` / `pmmds_drift_last_prediction_psi` | Gauge | PSI from the latest drift check |
+| `pmmds_drift_last_check_timestamp_seconds` | Gauge | When the latest drift check ran (alert if stale) |
+| `pmmds_drift_alerts_unacknowledged` | Gauge | Open drift alerts by severity |
+| `pmmds_retraining_runs` | Gauge | Retraining runs by trigger and status |
+| `pmmds_promotion_decisions` | Gauge | Champion/challenger decisions (promoted / rejected) |
+| `pmmds_operational_metrics_up` | Gauge | 1 if the drift/retraining queries succeeded |
+
+Request and prediction metrics are kept in memory by the API process (the
+image runs one uvicorn worker). Drift, retraining and promotion metrics come
+from jobs that run in other processes, so `/metrics` reads them from Postgres
+at scrape time.
 
 ### Structured Logging
 

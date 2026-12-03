@@ -335,3 +335,34 @@ def test_drift_retrain_skips_without_new_data(retrain_service: Any) -> None:
     assert "No new labeled training data" in result["reason"]
     train.assert_not_called()
     assert record.call_args.kwargs["status"] == "skipped"
+
+
+# ---------------------------------------------------------------------------
+# PMMDS_DRIFT_* settings drive both the monitor and the retrain decision
+# ---------------------------------------------------------------------------
+
+
+def test_drift_env_overrides(monkeypatch: pytest.MonkeyPatch) -> None:
+    from apps.monitor.config import get_drift_config
+
+    monkeypatch.setenv("PMMDS_DRIFT_PSI_THRESHOLD", "0.3")
+    monkeypatch.setenv("PMMDS_DRIFT_MIN_DRIFT_FEATURES", "5")
+    monkeypatch.setenv("PMMDS_DRIFT_CURRENT_WINDOW_HOURS", "6")
+    monkeypatch.setenv("PMMDS_DRIFT_MIN_SAMPLES_REQUIRED", "50")
+    monkeypatch.setenv("PMMDS_DRIFT_PREDICTION_PSI_THRESHOLD", "0.25")
+
+    config = get_drift_config()
+
+    assert config.psi_threshold_critical == 0.3
+    assert config.min_features_for_retrain == 5
+    assert config.window_hours == 6
+    assert config.min_samples == 50
+    assert config.prediction_psi_threshold == 0.25
+
+
+def test_drift_env_defaults_match_claude_md() -> None:
+    from apps.monitor.config import get_drift_config
+
+    config = get_drift_config()
+    assert config.psi_threshold_critical == 0.2
+    assert config.min_features_for_retrain == 3

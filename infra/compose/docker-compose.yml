@@ -17,6 +17,7 @@ services:
       - ../sql/init.sql:/docker-entrypoint-initdb.d/001_init.sql:ro
       - ../sql/002_drift_monitoring.sql:/docker-entrypoint-initdb.d/002_drift_monitoring.sql:ro
       - ../sql/003_retraining.sql:/docker-entrypoint-initdb.d/003_retraining.sql:ro
+      - ../sql/004_taxi_migration.sql:/docker-entrypoint-initdb.d/004_taxi_migration.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U pmmds -d pmmds"]
       interval: 10s

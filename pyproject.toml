@@ -47,7 +47,7 @@ dependencies = [
     "pyarrow>=14.0.0",
     
     # Data validation
-    "great-expectations>=0.18.0",
+    "great-expectations>=1.0,<2",
 ]
 
 [project.optional-dependencies]

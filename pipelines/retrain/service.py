@@ -31,11 +31,10 @@ from shared.data.dataset import (
     get_feature_target_split,
     load_dataset,
 )
-from shared.utils import get_logger, get_metrics
+from shared.utils import get_logger
 
 logger = get_logger(__name__)
 settings = get_settings()
-app_metrics = get_metrics()
 
 
 @dataclass
@@ -46,9 +45,8 @@ class RetrainingConfig:
     train_data_path: str = "data/processed/train.parquet"
     test_data_path: str = "data/processed/test.parquet"
 
-    # Thresholds (from CLAUDE.md)
-    min_drift_features: int = 3
-    psi_threshold: float = 0.2
+    # Drift thresholds come from DriftConfig (PMMDS_DRIFT_*), shared with
+    # the monitor so both agree on what counts as drift
 
     # Promotion criteria
     primary_metric: str = "rmse"
@@ -146,7 +144,7 @@ class RetrainingService:
             # Retrain if ≥3 input features drifted (PSI > 0.2) or the
             # prediction distribution shifted
             should_retrain = result.drift_detected and (
-                result.drift_count >= self.config.min_drift_features
+                result.drift_count >= self.drift_config.min_features_for_retrain
                 or result.prediction_drift_detected
             )
 
@@ -441,17 +439,6 @@ class RetrainingService:
         with Session(self.engine) as session:
             session.add(record)
             session.commit()
-
-        # Record metrics for observability
-        outcome = "success" if status == "completed" else status
-        app_metrics.record_retraining(trigger_type=trigger_type, outcome=outcome)
-
-        if comparison and comparison.should_promote:
-            # Record promotion
-            app_metrics.record_promotion(
-                from_version=comparison.champion_metrics.model_version or "none",
-                to_version=comparison.challenger_metrics.model_version,
-            )
 
         logger.info(
             "retraining_run_recorded",

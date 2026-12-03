@@ -4,6 +4,8 @@ Loads PySpark models from MLflow registry with fallback to dummy model.
 Pre-warms SparkSession at startup for low-latency inference.
 """
 
+import hashlib
+import json
 import random
 import threading
 import time
@@ -77,11 +79,13 @@ class DummyModel:
         Returns:
             Predicted fare amount.
         """
-        seed_value = hash(
-            frozenset(
-                (k, v) for k, v in features.items() if not isinstance(v, (list, dict))
-            )
-        ) % (2**32)
+        # Deterministic across processes: built-in hash() of strings is
+        # salted per process (PYTHONHASHSEED), so equal inputs got different
+        # "predictions" from different workers and restarts
+        canonical = json.dumps(features, sort_keys=True, default=str)
+        seed_value = int.from_bytes(
+            hashlib.sha256(canonical.encode()).digest()[:4], "big"
+        )
         rng = random.Random(seed_value)
 
         # Base fare ($3.00) + per-mile rate ($2.50) + per-minute rate ($0.50)

@@ -187,7 +187,7 @@ async def predict(
         metrics.record_prediction(
             model_name=model.name,
             model_version=model.version,
-            prediction=round(predicted_fare),
+            predicted_fare=predicted_fare,
             latency_seconds=latency_ms / 1000,
         )
 
