@@ -6,7 +6,9 @@ import time
 from datetime import UTC, datetime
 from typing import Any
 
+import mlflow
 from fastapi import APIRouter, Depends, HTTPException
+from mlflow.entities import SpanType
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
@@ -111,15 +113,39 @@ async def predict(
     Returns:
         PredictionResponse with predicted fare.
     """
+    # One trace per request (no-op unless PMMDS_TRACING_ENABLED): the root
+    # span holds the request and response, children cover validation,
+    # inference and the prediction-log write.
+    with mlflow.start_span(name="predict", span_type=SpanType.CHAIN) as root:
+        response = await _predict(request, db, root)
+        root.set_outputs(response.model_dump(mode="json"))
+        return response
+
+
+async def _predict(
+    request: PredictionRequest, db: AsyncSession, root: Any
+) -> PredictionResponse:
+    """Prediction logic, run inside the request's root span."""
     start_time = time.perf_counter()
     request_id = request.request_id
 
     try:
         # Get feature dict
         features = request.features.to_feature_dict()
+        root.set_inputs({"request_id": str(request_id), "features": features})
+        # Trip features only: no user identifiers or free text to redact
+        mlflow.update_current_trace(client_request_id=str(request_id))
 
         # Validate features
-        validation_result = validate_inference_payload(features)
+        with mlflow.start_span(name="validate_features") as span:
+            span.set_inputs({"features": features})
+            validation_result = validate_inference_payload(features)
+            span.set_outputs(
+                {
+                    "success": validation_result.success,
+                    "errors": validation_result.errors,
+                }
+            )
         if not validation_result.success:
             raise HTTPException(
                 status_code=422,
@@ -133,8 +159,14 @@ async def predict(
         # Spark inference), so they run in a worker thread to keep the event
         # loop free for concurrent requests.
         loader = get_model_loader()
-        model = await run_in_threadpool(loader.get_current)
-        predicted_fare = await run_in_threadpool(model.predict, features)
+        with mlflow.start_span(name="model_inference") as span:
+            model = await run_in_threadpool(loader.get_current)
+            span.set_attributes(
+                {"model_name": model.name, "model_version": model.version}
+            )
+            span.set_inputs({"features": features})
+            predicted_fare = await run_in_threadpool(model.predict, features)
+            span.set_outputs({"predicted_fare": predicted_fare})
 
         # Compute latency
         latency_ms = (time.perf_counter() - start_time) * 1000
@@ -149,6 +181,9 @@ async def predict(
         )
 
         # Log to database (non-blocking best-effort)
+        log_span = mlflow.start_span_no_context(
+            name="log_prediction", parent_span=root, inputs={"table": "prediction_logs"}
+        )
         try:
             feature_hash = _compute_feature_hash(features)
             numeric_stats = _compute_numeric_stats(features)
@@ -166,7 +201,13 @@ async def predict(
 
             db.add(log_entry)
             await db.commit()
+            log_span.end(outputs={"logged": True})
         except Exception as log_error:
+            # Handled failure: record it on the span without the raw error text
+            log_span.end(
+                outputs={"logged": False, "error_type": type(log_error).__name__},
+                status="ERROR",
+            )
             # Leave the session usable: without a rollback, the failed
             # transaction makes the session dependency's commit raise too.
             try:

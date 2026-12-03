@@ -9,6 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from apps.api.db import init_db
 from apps.api.middleware import MetricsMiddleware, RequestLoggingMiddleware
 from apps.api.routes import health_router, metrics_router, predict_router
+from apps.api.tracing import configure_tracing, flush_traces
 from shared.config import get_settings
 from shared.utils import get_logger, get_metrics, setup_logging
 
@@ -33,6 +34,15 @@ async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
     """
     logger.info("application_starting", version=settings.api_version)
 
+    # Tracing is optional: a bad tracing config must not stop serving
+    try:
+        configure_tracing()
+    except Exception as e:
+        import mlflow
+
+        mlflow.tracing.disable()
+        logger.error("tracing_setup_failed", error=str(e))
+
     # Initialize database
     await init_db()
     logger.info("database_ready")
@@ -54,6 +64,7 @@ async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
     from apps.api.db.connection import async_engine
 
     await async_engine.dispose()
+    flush_traces()
     logger.info("application_shutting_down")
 
 

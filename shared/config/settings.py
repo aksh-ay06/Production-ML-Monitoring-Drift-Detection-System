@@ -46,6 +46,11 @@ class Settings(BaseSettings):
     # X-Admin-Token header. Unset or empty disables those endpoints.
     admin_token: SecretStr | None = None
 
+    # MLflow tracing of /predict requests. Traces go to mlflow_tracking_uri,
+    # into this existing experiment (never created by the API).
+    tracing_enabled: bool = False
+    tracing_experiment_id: str | None = None
+
     # Spark settings
     spark_master: str = "local[*]"
     spark_driver_memory: str = "2g"

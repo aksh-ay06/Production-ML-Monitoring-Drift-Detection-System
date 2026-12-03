@@ -75,6 +75,13 @@ services:
       # Enables POST /model/reload; set it in your shell or a .env file next to
       # this compose file (empty = endpoint disabled)
       PMMDS_ADMIN_TOKEN: ${PMMDS_ADMIN_TOKEN:-}
+      # MLflow tracing of /predict: one trace per request into experiment 1
+      # (nyc-taxi-fare-prediction) on the MLflow server above, which is
+      # http://localhost:5000 from the host. Export is async so it adds no
+      # request latency.
+      PMMDS_TRACING_ENABLED: ${PMMDS_TRACING_ENABLED:-true}
+      PMMDS_TRACING_EXPERIMENT_ID: ${PMMDS_TRACING_EXPERIMENT_ID:-1}
+      MLFLOW_ENABLE_ASYNC_TRACE_LOGGING: "true"
     ports:
       - "8000:8000"
     depends_on:
