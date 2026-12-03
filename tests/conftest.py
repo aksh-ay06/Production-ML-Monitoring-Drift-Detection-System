@@ -1,6 +1,7 @@
 """Pytest configuration and fixtures."""
 
 import os
+import threading
 
 # Set test environment variables before any app imports
 os.environ["PMMDS_DB_HOST"] = "localhost"
@@ -91,6 +92,7 @@ async def client(test_db: AsyncSession) -> AsyncGenerator[AsyncClient, None]:
     dummy_loader._model_name = "nyc-taxi-fare"
     dummy_loader._model_alias = "production"
     dummy_loader._fallback_to_dummy = True
+    dummy_loader._load_lock = threading.Lock()
 
     # Create a test engine for the health endpoint
     test_engine = create_async_engine(TEST_DATABASE_URL, echo=False)

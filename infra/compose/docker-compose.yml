@@ -70,6 +70,9 @@ services:
       PMMDS_API_DEBUG: "false"
       PMMDS_LOG_LEVEL: INFO
       PMMDS_LOG_JSON: "true"
+      # Enables POST /model/reload; set it in your shell or a .env file next to
+      # this compose file (empty = endpoint disabled)
+      PMMDS_ADMIN_TOKEN: ${PMMDS_ADMIN_TOKEN:-}
     ports:
       - "8000:8000"
     depends_on:

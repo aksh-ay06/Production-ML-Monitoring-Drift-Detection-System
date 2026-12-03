@@ -8,6 +8,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.concurrency import run_in_threadpool
 
 from apps.api.db import get_db_session
 from apps.api.db.models import PredictionLogDB
@@ -128,10 +129,12 @@ async def predict(
                 },
             )
 
-        # Get model and predict
+        # Get model and predict. Both calls block (model load on first use,
+        # Spark inference), so they run in a worker thread to keep the event
+        # loop free for concurrent requests.
         loader = get_model_loader()
-        model = loader.get_current()
-        predicted_fare = model.predict(features)
+        model = await run_in_threadpool(loader.get_current)
+        predicted_fare = await run_in_threadpool(model.predict, features)
 
         # Compute latency
         latency_ms = (time.perf_counter() - start_time) * 1000
@@ -164,6 +167,16 @@ async def predict(
             db.add(log_entry)
             await db.commit()
         except Exception as log_error:
+            # Leave the session usable: without a rollback, the failed
+            # transaction makes the session dependency's commit raise too.
+            try:
+                await db.rollback()
+            except Exception as rollback_error:
+                logger.warning(
+                    "prediction_log_rollback_failed",
+                    error=str(rollback_error),
+                    request_id=str(request_id),
+                )
             logger.warning(
                 "prediction_log_failed",
                 error=str(log_error),
@@ -184,14 +197,17 @@ async def predict(
         raise
     except Exception as e:
         latency_ms = (time.perf_counter() - start_time) * 1000
+        # Full details (with traceback) go to the server log only; the client
+        # gets the request ID to correlate with it, not internal error text.
         logger.error(
             "prediction_failed",
             error=str(e),
             error_type=type(e).__name__,
             request_id=str(request_id),
             latency_ms=latency_ms,
+            exc_info=True,
         )
         raise HTTPException(
             status_code=500,
-            detail={"message": "Prediction failed", "error": str(e)},
-        )
+            detail={"message": "Prediction failed", "request_id": str(request_id)},
+        ) from e

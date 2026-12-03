@@ -177,6 +177,14 @@ jobs:
           curl -sf http://localhost:8000/metrics > /dev/null
           echo "Metrics endpoint passed"
 
+          # Admin endpoint must not be open: no PMMDS_ADMIN_TOKEN here, so 403
+          RELOAD_STATUS=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://localhost:8000/model/reload)
+          if [ "$RELOAD_STATUS" != "403" ]; then
+            echo "Expected 403 from /model/reload without a configured token, got $RELOAD_STATUS"
+            exit 1
+          fi
+          echo "Model reload is protected"
+
           RESPONSE=$(curl -sf -X POST http://localhost:8000/api/v1/predict \
             -H "Content-Type: application/json" \
             -d '{

@@ -2,6 +2,7 @@
 
 from functools import lru_cache
 
+from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -40,6 +41,10 @@ class Settings(BaseSettings):
 
     # Inference API base URL (retraining asks it to reload after a promotion)
     api_url: str = "http://localhost:8000"
+
+    # Shared secret for admin endpoints (POST /model/reload), sent as the
+    # X-Admin-Token header. Unset or empty disables those endpoints.
+    admin_token: SecretStr | None = None
 
     # Spark settings
     spark_master: str = "local[*]"

@@ -214,7 +214,17 @@ pmmds/
 | `/metrics` | GET | Prometheus metrics |
 | `/metrics/json` | GET | JSON metrics |
 | `/model` | GET | Current model info |
+| `/model/reload` | POST | Load the current production model (admin: requires `X-Admin-Token`) |
 | `/docs` | GET | OpenAPI documentation |
+
+`POST /model/reload` is protected by a shared secret, `PMMDS_ADMIN_TOKEN`, sent in the `X-Admin-Token` header. If the token isn't set, the endpoint returns 403. If a reload is already running, a second request returns 409. Until the reload finishes, the API keeps serving the current model.
+
+```bash
+export PMMDS_ADMIN_TOKEN=$(openssl rand -hex 32)   # set it for both the API and retraining
+curl -X POST -H "X-Admin-Token: $PMMDS_ADMIN_TOKEN" http://localhost:8000/model/reload
+```
+
+When a prediction fails, the API returns HTTP 500 with only a generic message and the `request_id`. The error details go to the server log under that `request_id`.
 
 ## Data Validation
 
@@ -298,7 +308,7 @@ make retrain
 
 **Safety rules:**
 - A challenger is auto-promoted only when the registry has no production alias. If an existing champion can't be loaded, the run fails instead of skipping the gates.
-- After a promotion, the retrain job calls the API's `POST /model/reload` (at `PMMDS_API_URL`, default `http://localhost:8000`).
+- After a promotion, the retrain job calls the API's `POST /model/reload` (at `PMMDS_API_URL`, default `http://localhost:8000`). The call sends `PMMDS_ADMIN_TOKEN`, so set the same token for the API and the retrain job. Without it, the retrain job skips the reload and logs how to run it by hand.
 - If a reload fails, the API keeps serving its current model. It never falls back to the dummy model on reload.
 - The dummy fallback at startup follows `PMMDS_MODEL_FALLBACK_TO_DUMMY`. Set it to `false` in production, so the API fails instead of serving fake predictions.
 

@@ -219,8 +219,17 @@ class RetrainingService:
             True if the API confirmed the reload.
         """
         url = f"{settings.api_url.rstrip('/')}/model/reload"
+        token = settings.admin_token.get_secret_value() if settings.admin_token else ""
+        if not token:
+            logger.warning(
+                "api_model_reload_skipped",
+                reason="PMMDS_ADMIN_TOKEN is not set",
+                hint="Set the same PMMDS_ADMIN_TOKEN for the API and retraining, "
+                "or call POST /model/reload with the X-Admin-Token header",
+            )
+            return False
         try:
-            response = httpx.post(url, timeout=300.0)
+            response = httpx.post(url, headers={"X-Admin-Token": token}, timeout=300.0)
             response.raise_for_status()
             logger.info("api_model_reloaded", url=url, response=response.json())
             return True

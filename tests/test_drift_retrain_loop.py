@@ -193,11 +193,19 @@ def test_failed_reload_keeps_current_model() -> None:
 
 @pytest.mark.asyncio
 async def test_reload_endpoint_returns_503_on_failure(client: AsyncClient) -> None:
+    from pydantic import SecretStr
+
     from apps.api.models import loader as loader_module
+    from apps.api.routes import health
 
     current = loader_module._model_loader
-    with patch.object(current, "_load_from_mlflow", return_value=None):
-        response = await client.post("/model/reload")
+    with (
+        patch.object(health.settings, "admin_token", SecretStr("test-token")),
+        patch.object(current, "_load_from_mlflow", return_value=None),
+    ):
+        response = await client.post(
+            "/model/reload", headers={"X-Admin-Token": "test-token"}
+        )
 
     assert response.status_code == 503
     assert isinstance(current.get_current(), DummyModel)

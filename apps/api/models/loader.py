@@ -17,6 +17,10 @@ logger = get_logger(__name__)
 settings = get_settings()
 
 
+class ModelReloadInProgressError(RuntimeError):
+    """Raised when a reload is requested while another load is running."""
+
+
 class Model(Protocol):
     """Protocol for model interface."""
 
@@ -184,6 +188,8 @@ class ModelLoader:
         )
         self._cached_model: Model | None = None
         self._model_load_time: float | None = None
+        # Serializes loads: model loading is slow and must not run twice at once
+        self._load_lock = threading.Lock()
 
         logger.info(
             "model_loader_initialized",
@@ -244,6 +250,8 @@ class ModelLoader:
     def load(self, force_reload: bool = False) -> Model:
         """Load the model, using cache if available.
 
+        Blocking: call from a worker thread, not the event loop.
+
         Args:
             force_reload: Force reload from MLflow even if cached.
 
@@ -253,6 +261,14 @@ class ModelLoader:
         if self._cached_model is not None and not force_reload:
             return self._cached_model
 
+        with self._load_lock:
+            # Another thread may have finished loading while we waited
+            if self._cached_model is not None and not force_reload:
+                return self._cached_model
+            return self._load_locked()
+
+    def _load_locked(self) -> Model:
+        """Load from MLflow (or fall back). Caller must hold ``_load_lock``."""
         start_time = time.perf_counter()
 
         # Try MLflow first
@@ -302,10 +318,21 @@ class ModelLoader:
     def reload(self) -> Model:
         """Force reload model from MLflow.
 
+        Requests keep being served by the current model while this runs.
+
         Returns:
             Freshly loaded model.
+
+        Raises:
+            ModelReloadInProgressError: If another load is already running.
+            RuntimeError: If the reload fails (the current model is kept).
         """
-        return self.load(force_reload=True)
+        if not self._load_lock.acquire(blocking=False):
+            raise ModelReloadInProgressError("A model reload is already in progress")
+        try:
+            return self._load_locked()
+        finally:
+            self._load_lock.release()
 
     @property
     def is_fallback(self) -> bool:
