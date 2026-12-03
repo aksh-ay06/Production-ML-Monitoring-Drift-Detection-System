@@ -9,6 +9,7 @@ from typing import Any
 import mlflow
 import mlflow.spark
 import numpy as np
+import pandas as pd
 from pyspark.ml import Pipeline, PipelineModel
 from pyspark.ml.evaluation import RegressionEvaluator
 from pyspark.ml.regression import GBTRegressor
@@ -19,7 +20,9 @@ from shared.config import get_settings
 from shared.data.dataset import (
     TARGET_COLUMN,
     compute_dataset_stats,
+    compute_file_fingerprint,
     load_dataset,
+    sample_reference,
 )
 from shared.utils import get_logger
 from shared.validation import validate_dataframe
@@ -104,8 +107,7 @@ class TaxiFareTrainer:
         os.environ["PYSPARK_DRIVER_PYTHON"] = sys.executable
 
         return (
-            SparkSession.builder
-            .master(settings.spark_master)
+            SparkSession.builder.master(settings.spark_master)
             .appName(settings.spark_app_name)
             .config("spark.driver.memory", settings.spark_driver_memory)
             .config("spark.pyspark.python", sys.executable)
@@ -148,11 +150,15 @@ class TaxiFareTrainer:
         r2 = r2_eval.evaluate(predictions)
 
         # MAPE (computed manually from predictions)
-        pred_pd = predictions.select(TARGET_COLUMN, "prediction").toPandas()
+        pred_pd: pd.DataFrame = predictions.select(
+            TARGET_COLUMN, "prediction"
+        ).toPandas()
         actual = pred_pd[TARGET_COLUMN].values
         predicted = pred_pd["prediction"].values
         mask = actual > 0
-        mape = float(np.mean(np.abs((actual[mask] - predicted[mask]) / actual[mask])) * 100)
+        mape = float(
+            np.mean(np.abs((actual[mask] - predicted[mask]) / actual[mask])) * 100
+        )
 
         metrics = TrainingMetrics(
             rmse=rmse,
@@ -197,6 +203,11 @@ class TaxiFareTrainer:
         # Load data
         train_pd = load_dataset(train_path)
         test_pd = load_dataset(test_path)
+        train_fingerprint = compute_file_fingerprint(train_path)
+
+        # Drift reference sample, taken before categorical casting so it
+        # matches the logged inference payloads
+        reference_pd = sample_reference(train_pd)
 
         # Validate data if enabled
         if validate_data:
@@ -210,7 +221,9 @@ class TaxiFareTrainer:
                 raise ValueError(
                     f"Training data validation failed: {train_validation.errors}"
                 )
-            logger.info("training_data_validated", warnings=len(train_validation.warnings))
+            logger.info(
+                "training_data_validated", warnings=len(train_validation.warnings)
+            )
 
             test_validation = validate_dataframe(test_pd, include_target=True)
             if not test_validation.success:
@@ -247,6 +260,7 @@ class TaxiFareTrainer:
             mlflow.log_params(self.config.to_dict())
             mlflow.log_param("train_path", str(train_path))
             mlflow.log_param("test_path", str(test_path))
+            mlflow.log_param("train_data_fingerprint", train_fingerprint)
 
             # Create preprocessing + model pipeline
             preprocessing_pipeline = create_spark_preprocessing_pipeline()
@@ -261,9 +275,7 @@ class TaxiFareTrainer:
                 seed=self.config.seed,
             )
 
-            full_pipeline = Pipeline(
-                stages=preprocessing_pipeline.getStages() + [gbt]
-            )
+            full_pipeline = Pipeline(stages=preprocessing_pipeline.getStages() + [gbt])
 
             # Train
             logger.info("training_started", train_samples=train_spark.count())
@@ -285,6 +297,13 @@ class TaxiFareTrainer:
                 stats_path = f.name
             mlflow.log_artifact(stats_path, "data")
             Path(stats_path).unlink(missing_ok=True)
+
+            # Log the drift reference sample with the model, so the monitor
+            # compares live traffic against the data this model was trained on
+            with tempfile.TemporaryDirectory() as tmp_dir:
+                reference_path = Path(tmp_dir) / "reference.csv"
+                reference_pd.to_csv(reference_path, index=False)
+                mlflow.log_artifact(str(reference_path), "reference")
 
             # Log validation results if validation was performed
             if validate_data:
@@ -318,7 +337,9 @@ class TaxiFareTrainer:
 
         return pipeline_model, metrics, run_id
 
-    def promote_to_production(self, model_name: str, version: int | None = None) -> None:
+    def promote_to_production(
+        self, model_name: str, version: int | None = None
+    ) -> None:
         """Promote model version to production stage.
 
         Args:

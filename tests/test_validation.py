@@ -1,8 +1,8 @@
 """Tests for validation module."""
 
-import pytest
+import pandas as pd
 
-from shared.validation import validate_inference_payload, validate_dataframe
+from shared.validation import validate_dataframe, validate_inference_payload
 from shared.validation.expectations import FEATURE_EXPECTATIONS, NUMERIC_CONSTRAINTS
 
 
@@ -97,7 +97,9 @@ def test_validate_dataframe_valid() -> None:
         "fare_amount": [12.0, 20.0, 8.0],
     }
     df = pd.DataFrame(data)
-    result = validate_dataframe(df, include_target=True)
+    # Pandas path: the GE path also enforces the >=100-row training-data
+    # expectation (covered by test_validate_dataframe_ge_accepts_valid_data)
+    result = validate_dataframe(df, include_target=True, use_ge=False)
     assert result.success
 
 
@@ -125,11 +127,48 @@ def test_validate_dataframe_out_of_range() -> None:
     assert not result.success
 
 
+def _ge_frame(trip_distance: float, rows: int = 150) -> pd.DataFrame:
+    """Build a frame large enough for the GE row-count expectation."""
+    return pd.DataFrame(
+        {
+            "trip_distance": [trip_distance] * rows,
+            "passenger_count": [1] * rows,
+            "pickup_hour": [14] * rows,
+            "pickup_day_of_week": [3] * rows,
+            "pickup_month": [1] * rows,
+            "trip_duration_minutes": [15.0] * rows,
+            "is_weekend": [0] * rows,
+            "is_rush_hour": [0] * rows,
+            "RatecodeID": [1] * rows,
+            "payment_type": [1] * rows,
+            "pickup_borough": ["Manhattan"] * rows,
+            "dropoff_borough": ["Brooklyn"] * rows,
+            "fare_amount": [15.0] * rows,
+        }
+    )
+
+
+def test_validate_dataframe_ge_rejects_out_of_range() -> None:
+    """The Great Expectations path must actually run its expectations."""
+    result = validate_dataframe(_ge_frame(trip_distance=-5.0), include_target=True)
+    assert not result.success
+    assert any(e.get("column") == "trip_distance" for e in result.errors)
+
+
+def test_validate_dataframe_ge_accepts_valid_data() -> None:
+    result = validate_dataframe(_ge_frame(trip_distance=3.5), include_target=True)
+    assert result.success, result.errors
+
+
 def test_numeric_constraints_defined() -> None:
     """Test that all expected numeric constraints are defined."""
     expected = [
-        "trip_distance", "passenger_count", "pickup_hour",
-        "pickup_day_of_week", "pickup_month", "trip_duration_minutes",
+        "trip_distance",
+        "passenger_count",
+        "pickup_hour",
+        "pickup_day_of_week",
+        "pickup_month",
+        "trip_duration_minutes",
         "fare_amount",
     ]
     for feature in expected:
@@ -141,10 +180,19 @@ def test_numeric_constraints_defined() -> None:
 def test_feature_expectations_defined() -> None:
     """Test that all expected features have expectations."""
     expected_features = [
-        "trip_distance", "passenger_count", "pickup_hour",
-        "pickup_day_of_week", "pickup_month", "trip_duration_minutes",
-        "is_weekend", "is_rush_hour", "RatecodeID", "payment_type",
-        "pickup_borough", "dropoff_borough", "fare_amount",
+        "trip_distance",
+        "passenger_count",
+        "pickup_hour",
+        "pickup_day_of_week",
+        "pickup_month",
+        "trip_duration_minutes",
+        "is_weekend",
+        "is_rush_hour",
+        "RatecodeID",
+        "payment_type",
+        "pickup_borough",
+        "dropoff_borough",
+        "fare_amount",
     ]
     for feature in expected_features:
         assert feature in FEATURE_EXPECTATIONS, f"Missing expectation for {feature}"

@@ -1,5 +1,6 @@
 """Dataset loading utilities for NYC Yellow Taxi fare prediction."""
 
+import hashlib
 from pathlib import Path
 from typing import Any
 
@@ -39,12 +40,40 @@ def load_dataset(path: str | Path) -> pd.DataFrame:
         Loaded DataFrame.
     """
     path = Path(path)
-    if path.suffix == ".parquet":
-        df = pd.read_parquet(path)
-    else:
-        df = pd.read_csv(path)
+    df = pd.read_parquet(path) if path.suffix == ".parquet" else pd.read_csv(path)
     logger.info("dataset_loaded", path=str(path), rows=len(df), columns=len(df.columns))
     return df
+
+
+REFERENCE_SAMPLE_SIZE = 10_000
+REFERENCE_SAMPLE_SEED = 42
+
+
+def compute_file_fingerprint(path: str | Path) -> str:
+    """Compute a content fingerprint of a data file.
+
+    Used to tell whether a retraining run would see different labeled data
+    than the model it is meant to replace.
+
+    Args:
+        path: Path to data file.
+
+    Returns:
+        First 16 hex chars of the file's SHA-256.
+    """
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()[:16]
+
+
+def sample_reference(df: pd.DataFrame) -> pd.DataFrame:
+    """Draw the drift-monitoring reference sample from training data."""
+    return df.sample(
+        n=min(REFERENCE_SAMPLE_SIZE, len(df)),
+        random_state=REFERENCE_SAMPLE_SEED,
+    )
 
 
 def get_feature_target_split(

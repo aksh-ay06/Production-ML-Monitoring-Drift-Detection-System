@@ -5,7 +5,8 @@ and JS divergence for numeric and categorical features.
 """
 
 from dataclasses import dataclass, field
-from enum import Enum
+from datetime import UTC
+from enum import StrEnum
 from typing import Any
 
 import numpy as np
@@ -16,7 +17,7 @@ from shared.utils import get_logger
 logger = get_logger(__name__)
 
 
-class DriftSeverity(str, Enum):
+class DriftSeverity(StrEnum):
     """Drift severity levels based on PSI thresholds."""
 
     NONE = "none"  # PSI < 0.1
@@ -69,6 +70,7 @@ class DriftResult:
     prediction_drift: FeatureDrift | None = None
     drift_detected: bool = False
     features_with_drift: list[str] = field(default_factory=list)
+    prediction_drift_detected: bool = False
     max_psi: float = 0.0
     avg_psi: float = 0.0
 
@@ -88,6 +90,7 @@ class DriftResult:
             ),
             "drift_detected": self.drift_detected,
             "features_with_drift": self.features_with_drift,
+            "prediction_drift_detected": self.prediction_drift_detected,
             "max_psi": self.max_psi,
             "avg_psi": self.avg_psi,
         }
@@ -120,7 +123,9 @@ def compute_psi(
     """
     # Handle edge cases
     if len(reference) == 0 or len(current) == 0:
-        logger.warning("psi_empty_data", reference_len=len(reference), current_len=len(current))
+        logger.warning(
+            "psi_empty_data", reference_len=len(reference), current_len=len(current)
+        )
         return 0.0
 
     # Remove NaN values
@@ -332,6 +337,8 @@ class DriftMetrics:
         categorical_features: list[str] | None = None,
         psi_threshold: float = 0.2,
         n_bins: int = 20,
+        min_drift_features: int = 3,
+        prediction_psi_threshold: float | None = None,
     ):
         """Initialize drift metrics calculator.
 
@@ -340,11 +347,20 @@ class DriftMetrics:
             categorical_features: List of categorical feature names.
             psi_threshold: PSI threshold for drift detection.
             n_bins: Number of bins for PSI calculation.
+            min_drift_features: Number of drifted input features that flags drift.
+            prediction_psi_threshold: PSI threshold for prediction drift.
+                Defaults to ``psi_threshold``.
         """
         self.numeric_features = numeric_features
         self.categorical_features = categorical_features or []
         self.psi_threshold = psi_threshold
         self.n_bins = n_bins
+        self.min_drift_features = min_drift_features
+        self.prediction_psi_threshold = (
+            psi_threshold
+            if prediction_psi_threshold is None
+            else prediction_psi_threshold
+        )
 
     def compute_feature_drift(
         self,
@@ -419,7 +435,9 @@ class DriftMetrics:
         Returns:
             FeatureDrift for predictions.
         """
-        psi = compute_psi(reference_predictions, current_predictions, n_bins=self.n_bins)
+        psi = compute_psi(
+            reference_predictions, current_predictions, n_bins=self.n_bins
+        )
 
         return FeatureDrift(
             feature_name="prediction",
@@ -455,9 +473,9 @@ class DriftMetrics:
         Returns:
             DriftResult with all metrics.
         """
-        from datetime import datetime, timezone
+        from datetime import datetime
 
-        timestamp = timestamp or datetime.now(timezone.utc).isoformat()
+        timestamp = timestamp or datetime.now(UTC).isoformat()
         ref_start, ref_end = reference_window or ("", "")
         cur_start, cur_end = current_window or ("", "")
 
@@ -471,24 +489,27 @@ class DriftMetrics:
                 reference_predictions, current_predictions
             )
 
-        # Determine which features have significant drift
+        # Input features with significant drift. Prediction drift is tracked
+        # separately so it cannot pad the input-feature count.
         features_with_drift = [
-            fd.feature_name
-            for fd in feature_drifts
-            if fd.psi >= self.psi_threshold
+            fd.feature_name for fd in feature_drifts if fd.psi >= self.psi_threshold
         ]
 
-        # Check prediction drift too
-        if prediction_drift and prediction_drift.psi >= self.psi_threshold:
-            features_with_drift.append("prediction")
+        prediction_drift_detected = bool(
+            prediction_drift and prediction_drift.psi >= self.prediction_psi_threshold
+        )
 
         # Compute aggregate metrics
         psi_values = [fd.psi for fd in feature_drifts]
         max_psi = max(psi_values) if psi_values else 0.0
         avg_psi = float(np.mean(psi_values)) if psi_values else 0.0
 
-        # Drift detected if 3+ features exceed threshold (per CLAUDE.md)
-        drift_detected = len(features_with_drift) >= 3
+        # Drift detected if enough input features drift, or the prediction
+        # distribution shifts (both are retrain triggers per CLAUDE.md)
+        drift_detected = (
+            len(features_with_drift) >= self.min_drift_features
+            or prediction_drift_detected
+        )
 
         result = DriftResult(
             timestamp=timestamp,
@@ -502,6 +523,7 @@ class DriftMetrics:
             prediction_drift=prediction_drift,
             drift_detected=drift_detected,
             features_with_drift=features_with_drift,
+            prediction_drift_detected=prediction_drift_detected,
             max_psi=max_psi,
             avg_psi=avg_psi,
         )
@@ -510,6 +532,7 @@ class DriftMetrics:
             "drift_detection_complete",
             drift_detected=drift_detected,
             features_with_drift=features_with_drift,
+            prediction_drift_detected=prediction_drift_detected,
             max_psi=max_psi,
             avg_psi=avg_psi,
             reference_samples=len(reference_df),

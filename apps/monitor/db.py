@@ -30,7 +30,9 @@ class DriftMetricDB(MonitorBase):
     __tablename__ = "drift_metrics"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    run_id: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
+    run_id: Mapped[str] = mapped_column(
+        String(64), unique=True, index=True, nullable=False
+    )
     timestamp: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, index=True
     )
@@ -59,7 +61,9 @@ class DriftMetricDB(MonitorBase):
     max_psi: Mapped[float] = mapped_column(Float, nullable=False)
     avg_psi: Mapped[float] = mapped_column(Float, nullable=False)
     drift_detected: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
-    features_with_drift: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    features_with_drift: Mapped[list[str]] = mapped_column(
+        JSON, nullable=False, default=list
+    )
     drift_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
     # Detailed feature drift (JSON blob)
@@ -94,7 +98,9 @@ class ReferenceDatasetDB(MonitorBase):
     __tablename__ = "reference_datasets"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    name: Mapped[str] = mapped_column(String(100), unique=True, nullable=False, index=True)
+    name: Mapped[str] = mapped_column(
+        String(100), unique=True, nullable=False, index=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False
     )
@@ -129,15 +135,15 @@ class DriftAlertDB(MonitorBase):
     __tablename__ = "drift_alerts"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    drift_metric_id: Mapped[int] = mapped_column(
-        Integer, nullable=False, index=True
-    )
+    drift_metric_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False
     )
 
     # Alert details
-    severity: Mapped[str] = mapped_column(String(20), nullable=False)  # low, medium, high
+    severity: Mapped[str] = mapped_column(
+        String(20), nullable=False
+    )  # low, medium, high
     message: Mapped[str] = mapped_column(Text, nullable=False)
     features_affected: Mapped[list[str]] = mapped_column(JSON, nullable=False)
 
@@ -147,7 +153,9 @@ class DriftAlertDB(MonitorBase):
         DateTime(timezone=True), nullable=True
     )
     action_taken: Mapped[str | None] = mapped_column(Text, nullable=True)
-    retrain_triggered: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    retrain_triggered: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False
+    )
 
     def __repr__(self) -> str:
         """String representation."""

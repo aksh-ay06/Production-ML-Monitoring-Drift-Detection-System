@@ -47,7 +47,9 @@ class PromotionDecisionDB(PromotionBase):
     # Champion model (current production)
     champion_model_name: Mapped[str] = mapped_column(String(100), nullable=False)
     champion_model_version: Mapped[str] = mapped_column(String(50), nullable=False)
-    champion_mlflow_run_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    champion_mlflow_run_id: Mapped[str | None] = mapped_column(
+        String(100), nullable=True
+    )
     champion_metrics: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
 
     # Challenger model (newly trained)
@@ -68,7 +70,9 @@ class PromotionDecisionDB(PromotionBase):
     # Decision outcome
     promoted: Mapped[bool] = mapped_column(Boolean, nullable=False, index=True)
     promotion_reason: Mapped[str] = mapped_column(Text, nullable=False)
-    rejection_reasons: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    rejection_reasons: Mapped[list[str]] = mapped_column(
+        JSON, nullable=False, default=list
+    )
 
     # Timing
     comparison_duration_seconds: Mapped[float] = mapped_column(Float, nullable=True)
@@ -92,7 +96,9 @@ class RetrainingRunDB(PromotionBase):
     __tablename__ = "retraining_runs"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    run_id: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
+    run_id: Mapped[str] = mapped_column(
+        String(64), unique=True, index=True, nullable=False
+    )
     timestamp: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, index=True
     )
@@ -102,13 +108,17 @@ class RetrainingRunDB(PromotionBase):
         String(50), nullable=False
     )  # drift, scheduled, manual
     drift_run_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    drift_features: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    drift_features: Mapped[list[str]] = mapped_column(
+        JSON, nullable=False, default=list
+    )
     drift_max_psi: Mapped[float | None] = mapped_column(Float, nullable=True)
 
     # Training details
     mlflow_run_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
     model_version: Mapped[str | None] = mapped_column(String(50), nullable=True)
-    training_config: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    training_config: Mapped[dict[str, Any]] = mapped_column(
+        JSON, nullable=False, default=dict
+    )
 
     # Results
     status: Mapped[str] = mapped_column(
@@ -122,7 +132,9 @@ class RetrainingRunDB(PromotionBase):
     promoted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
 
     # Timing
-    training_duration_seconds: Mapped[float | None] = mapped_column(Float, nullable=True)
+    training_duration_seconds: Mapped[float | None] = mapped_column(
+        Float, nullable=True
+    )
 
     def __repr__(self) -> str:
         """String representation."""

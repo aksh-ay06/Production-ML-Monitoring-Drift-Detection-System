@@ -112,6 +112,7 @@ ignore = [
 
 [tool.ruff.per-file-ignores]
 "tests/*" = ["ARG"]
+"scripts/*" = ["E402"]  # scripts add the repo root to sys.path before importing
 
 [tool.ruff.isort]
 known-first-party = ["apps", "shared", "pipelines"]
@@ -123,6 +124,13 @@ warn_return_any = true
 warn_unused_ignores = true
 disallow_untyped_defs = true
 ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# Prefect is an optional extra and not installed for type checking, so its
+# decorators and flow results are untyped.
+module = ["apps.monitor.flows", "pipelines.retrain.flows"]
+disallow_untyped_decorators = false
+warn_return_any = false
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

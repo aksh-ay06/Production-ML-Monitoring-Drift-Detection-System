@@ -27,9 +27,6 @@ def run_retraining(
         force: Force retraining regardless of drift.
     """
     from pipelines.retrain.service import RetrainingService
-    from shared.utils import get_logger
-
-    logger = get_logger(__name__)
 
     print("=" * 60)
     print("PMMDS Automated Retraining")
@@ -44,7 +41,7 @@ def run_retraining(
     if not force:
         should_retrain, drift_info = service.check_drift_trigger()
         if drift_info:
-            print(f"\nDrift Info:")
+            print("\nDrift Info:")
             print(f"  Drift detected: {drift_info['drift_detected']}")
             print(f"  Features with drift: {drift_info['features_with_drift']}")
             print(f"  Max PSI: {drift_info['max_psi']:.4f}")
@@ -69,29 +66,43 @@ def run_retraining(
         print(f"Run ID: {result['run_id']}")
 
         if result["status"] == "completed":
-            print(f"\nChallenger Model:")
+            print("\nChallenger Model:")
             print(f"  Version: v{result.get('challenger_version', 'N/A')}")
             print(f"  MLflow Run: {result.get('mlflow_run_id', 'N/A')}")
 
             metrics = result.get("challenger_metrics", {})
-            print(f"\nChallenger Metrics:")
+            print("\nChallenger Metrics:")
             print(f"  RMSE: {metrics.get('rmse', 0):.4f}")
             print(f"  MAE: {metrics.get('mae', 0):.4f}")
             print(f"  R2: {metrics.get('r2', 0):.4f}")
 
             comparison = result.get("comparison", {})
-            print(f"\nPromotion Decision:")
+            print("\nPromotion Decision:")
             print(f"  Promoted: {'✅ YES' if result.get('promoted') else '❌ NO'}")
-            print(f"  Validation: {'✓' if comparison.get('validation_passed') else '✗'}")
-            print(f"  Metric Improvement: {'✓' if comparison.get('metric_improvement') else '✗'}")
-            print(f"  Latency OK: {'✓' if comparison.get('latency_acceptable') else '✗'}")
+            print(
+                f"  Validation: {'✓' if comparison.get('validation_passed') else '✗'}"
+            )
+            print(
+                f"  Metric Improvement: {'✓' if comparison.get('metric_improvement') else '✗'}"
+            )
+            print(
+                f"  Latency OK: {'✓' if comparison.get('latency_acceptable') else '✗'}"
+            )
             print(f"  Reason: {comparison.get('promotion_reason', 'N/A')}")
 
             print(f"\nDuration: {result.get('training_duration_seconds', 0):.1f}s")
 
             if result.get("promoted"):
                 print("\n🎉 New model promoted to production!")
-                print("   API will use new model on next request (or call /model/reload)")
+                if result.get("api_reloaded"):
+                    print("   API reloaded and is serving the new model")
+                else:
+                    print(
+                        "   ⚠️  API reload failed - call POST /model/reload on the API"
+                    )
+
+        elif result["status"] == "skipped":
+            print(f"\n⚠️  Skipped: {result.get('reason', 'Unknown')}")
 
         elif result["status"] == "failed":
             print(f"\n❌ Retraining failed: {result.get('error', 'Unknown error')}")
@@ -139,9 +150,11 @@ def run_prefect_flow(force: bool = False) -> None:
     """
     if force:
         from pipelines.retrain.flows import force_retrain_flow
+
         result = force_retrain_flow()
     else:
         from pipelines.retrain.flows import drift_triggered_retrain_flow
+
         result = drift_triggered_retrain_flow()
 
     print(json.dumps(result, indent=2, default=str))

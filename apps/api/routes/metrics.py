@@ -1,5 +1,7 @@
 """Metrics endpoint and middleware for observability."""
 
+from typing import Any
+
 from fastapi import APIRouter
 from fastapi.responses import PlainTextResponse
 
@@ -42,7 +44,7 @@ async def metrics_prometheus() -> PlainTextResponse:
         },
     },
 )
-async def metrics_json() -> dict:
+async def metrics_json() -> dict[str, Any]:
     """JSON metrics endpoint.
 
     Returns all application metrics in JSON format for easier

@@ -1,8 +1,9 @@
 """Health check endpoints."""
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+from typing import Any
 
-from fastapi import APIRouter, Response, status
+from fastapi import APIRouter, HTTPException, Response, status
 from pydantic import BaseModel
 from sqlalchemy import text
 
@@ -54,7 +55,7 @@ async def health_check(response: Response) -> HealthResponse:
 
     return HealthResponse(
         status=health_status,
-        timestamp=datetime.now(timezone.utc).isoformat(),
+        timestamp=datetime.now(UTC).isoformat(),
         version=settings.api_version,
         database=db_status,
     )
@@ -70,7 +71,7 @@ async def readiness_check() -> dict[str, str]:
 
 
 @router.get("/model", status_code=status.HTTP_200_OK)
-async def model_info() -> dict:
+async def model_info() -> dict[str, Any]:
     """Get information about the currently loaded model.
 
     Returns model name, version, and source.
@@ -82,7 +83,7 @@ async def model_info() -> dict:
 
 
 @router.post("/model/reload", status_code=status.HTTP_200_OK)
-async def reload_model() -> dict:
+async def reload_model() -> dict[str, Any]:
     """Reload model from MLflow registry.
 
     Forces the API to fetch the latest production model.
@@ -97,8 +98,15 @@ async def reload_model() -> dict:
     old_info = loader.get_model_info()
     old_version = old_info.get("version", "unknown")
 
-    # Force reload
-    model = loader.reload()
+    # Force reload. On failure the loader keeps serving the current model.
+    try:
+        loader.reload()
+    except RuntimeError as e:
+        logger.error("model_reload_failed", error=str(e), current_version=old_version)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={"message": "Model reload failed", "current_version": old_version},
+        ) from e
 
     new_info = loader.get_model_info()
 

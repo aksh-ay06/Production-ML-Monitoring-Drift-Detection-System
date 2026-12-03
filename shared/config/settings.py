@@ -38,6 +38,9 @@ class Settings(BaseSettings):
     model_alias: str = "production"
     model_fallback_to_dummy: bool = True  # Use dummy model if MLflow unavailable
 
+    # Inference API base URL (retraining asks it to reload after a promotion)
+    api_url: str = "http://localhost:8000"
+
     # Spark settings
     spark_master: str = "local[*]"
     spark_driver_memory: str = "2g"

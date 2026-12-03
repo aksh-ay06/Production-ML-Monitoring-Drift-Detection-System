@@ -10,12 +10,10 @@ from typing import Any
 
 import pandas as pd
 
-from shared.utils import get_logger
 from shared.data.dataset import TARGET_COLUMN
+from shared.utils import get_logger
 from shared.validation.expectations import (
-    CATEGORICAL_VALUES,
     FEATURE_EXPECTATIONS,
-    NUMERIC_CONSTRAINTS,
     create_training_data_expectations,
 )
 
@@ -57,7 +55,7 @@ class DataValidator:
             use_ge: Whether to use Great Expectations (falls back to pandas if False).
         """
         self._use_ge = use_ge
-        self._ge_context = None
+        self._ge_context: Any = None
 
         if use_ge:
             self._init_ge()
@@ -101,7 +99,7 @@ class DataValidator:
     def _validate_with_ge(
         self,
         df: pd.DataFrame,
-        suite_name: str,
+        _suite_name: str,
         include_target: bool,
     ) -> ValidationResult:
         """Validate using Great Expectations."""
@@ -110,8 +108,8 @@ class DataValidator:
             ExpectationConfiguration,
         )
 
-        errors = []
-        warnings = []
+        errors: list[dict[str, Any]] = []
+        warnings: list[dict[str, Any]] = []
         statistics = {"rows": len(df), "columns": len(df.columns)}
 
         try:
@@ -155,11 +153,12 @@ class DataValidator:
                         )
                         continue
 
-                    # Create and validate expectation
+                    # Build a GE Expectation (Batch.validate rejects a bare
+                    # ExpectationConfiguration, which silently skipped every check)
                     expectation = ExpectationConfiguration(
                         type=exp_type,
                         kwargs=kwargs,
-                    )
+                    ).to_domain_obj()
                     result = batch.validate(expectation)
 
                     if not result.success:
@@ -211,8 +210,8 @@ class DataValidator:
         include_target: bool,
     ) -> ValidationResult:
         """Validate using pandas (fallback when GE unavailable)."""
-        errors = []
-        warnings = []
+        errors: list[dict[str, Any]] = []
+        warnings: list[dict[str, Any]] = []
         statistics = {"rows": len(df), "columns": len(df.columns)}
 
         features_to_check = FEATURE_EXPECTATIONS.copy()
@@ -339,7 +338,6 @@ def validate_dataframe(
 
 def validate_inference_payload(
     features: dict[str, Any],
-    strict: bool = True,
 ) -> ValidationResult:
     """Validate a single inference payload.
 
@@ -348,13 +346,12 @@ def validate_inference_payload(
 
     Args:
         features: Feature dictionary from API request.
-        strict: If True, fail on any error. If False, allow warnings.
 
     Returns:
         ValidationResult with success status and errors.
     """
-    errors = []
-    warnings = []
+    errors: list[dict[str, Any]] = []
+    warnings: list[dict[str, Any]] = []
 
     # Get expected features (exclude target)
     expected_features = {
@@ -430,16 +427,15 @@ def validate_inference_payload(
                         "received": type(value).__name__,
                     }
                 )
-        elif expected_type == "str":
-            if not isinstance(value, str):
-                errors.append(
-                    {
-                        "type": "type_error",
-                        "feature": feature_name,
-                        "message": f"Feature '{feature_name}' must be string",
-                        "received": type(value).__name__,
-                    }
-                )
+        elif expected_type == "str" and not isinstance(value, str):
+            errors.append(
+                {
+                    "type": "type_error",
+                    "feature": feature_name,
+                    "message": f"Feature '{feature_name}' must be string",
+                    "received": type(value).__name__,
+                }
+            )
 
         # Range check
         if "min_value" in config and isinstance(value, (int, float)):
@@ -463,16 +459,19 @@ def validate_inference_payload(
                 )
 
         # Categorical check
-        if "allowed_values" in config and isinstance(value, str):
-            if value not in config["allowed_values"]:
-                errors.append(
-                    {
-                        "type": "invalid_category",
-                        "feature": feature_name,
-                        "message": f"Feature '{feature_name}' must be one of {config['allowed_values']}",
-                        "received": value,
-                    }
-                )
+        if (
+            "allowed_values" in config
+            and isinstance(value, str)
+            and value not in config["allowed_values"]
+        ):
+            errors.append(
+                {
+                    "type": "invalid_category",
+                    "feature": feature_name,
+                    "message": f"Feature '{feature_name}' must be one of {config['allowed_values']}",
+                    "received": value,
+                }
+            )
 
     success = len(errors) == 0
 

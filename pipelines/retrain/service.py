@@ -11,9 +11,10 @@ Coordinates the full retraining workflow:
 import hashlib
 import time
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
+import httpx
 import mlflow
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
@@ -24,7 +25,12 @@ from pipelines.retrain.comparator import ComparisonResult, ModelComparator
 from pipelines.retrain.db import PromotionBase, PromotionDecisionDB, RetrainingRunDB
 from pipelines.train.trainer import TaxiFareTrainer, TrainingConfig, TrainingMetrics
 from shared.config import get_settings
-from shared.data.dataset import TARGET_COLUMN, get_feature_target_split, load_dataset
+from shared.data.dataset import (
+    TARGET_COLUMN,
+    compute_file_fingerprint,
+    get_feature_target_split,
+    load_dataset,
+)
 from shared.utils import get_logger, get_metrics
 
 logger = get_logger(__name__)
@@ -102,12 +108,12 @@ class RetrainingService:
 
     def _generate_run_id(self) -> str:
         """Generate unique run ID."""
-        timestamp = datetime.now(timezone.utc).isoformat()
+        timestamp = datetime.now(UTC).isoformat()
         return hashlib.sha256(timestamp.encode()).hexdigest()[:16]
 
     def _generate_decision_id(self) -> str:
         """Generate unique decision ID."""
-        timestamp = datetime.now(timezone.utc).isoformat()
+        timestamp = datetime.now(UTC).isoformat()
         return hashlib.sha256(f"decision-{timestamp}".encode()).hexdigest()[:16]
 
     def check_drift_trigger(self) -> tuple[bool, dict[str, Any] | None]:
@@ -118,9 +124,9 @@ class RetrainingService:
         """
         with Session(self.engine) as session:
             # Get most recent drift detection
-            query = select(DriftMetricDB).order_by(
-                DriftMetricDB.timestamp.desc()
-            ).limit(1)
+            query = (
+                select(DriftMetricDB).order_by(DriftMetricDB.timestamp.desc()).limit(1)
+            )
             result = session.execute(query).scalar_one_or_none()
 
             if result is None:
@@ -133,13 +139,15 @@ class RetrainingService:
                 "drift_detected": result.drift_detected,
                 "features_with_drift": result.features_with_drift,
                 "drift_count": result.drift_count,
+                "prediction_drift_detected": result.prediction_drift_detected,
                 "max_psi": result.max_psi,
             }
 
-            # Check threshold: ≥3 features with PSI > 0.2
-            should_retrain = (
-                result.drift_detected
-                and result.drift_count >= self.config.min_drift_features
+            # Retrain if ≥3 input features drifted (PSI > 0.2) or the
+            # prediction distribution shifted
+            should_retrain = result.drift_detected and (
+                result.drift_count >= self.config.min_drift_features
+                or result.prediction_drift_detected
             )
 
             if should_retrain:
@@ -157,6 +165,73 @@ class RetrainingService:
                 )
 
             return should_retrain, drift_info
+
+    def _get_champion_version(self) -> Any | None:
+        """Get the current production ModelVersion, or None if there is none.
+
+        Only a missing alias (or missing registered model) means "no champion".
+        Any other registry error propagates, so a transient failure can never
+        be mistaken for an empty registry and bypass the promotion gates.
+        """
+        client = mlflow.MlflowClient()
+        try:
+            registered = client.get_registered_model(self.config.model_name)
+        except mlflow.exceptions.MlflowException as e:
+            if e.error_code == "RESOURCE_DOES_NOT_EXIST":
+                return None
+            raise
+
+        if self.config.production_alias not in (registered.aliases or {}):
+            return None
+
+        return client.get_model_version_by_alias(
+            name=self.config.model_name,
+            alias=self.config.production_alias,
+        )
+
+    def check_new_training_data(self) -> tuple[bool, str, str | None]:
+        """Check whether the training data differs from the champion's.
+
+        Retraining on the exact data the champion was trained on reproduces
+        the champion, so it cannot fix drift. Labeled data must be refreshed
+        first (scripts/download_data.py --months ... --force).
+
+        Returns:
+            Tuple of (has_new_data, current_fingerprint, champion_fingerprint).
+        """
+        current = compute_file_fingerprint(self.config.train_data_path)
+
+        champion = self._get_champion_version()
+        if champion is None or not champion.run_id:
+            return True, current, None
+
+        run = mlflow.MlflowClient().get_run(champion.run_id)
+        champion_fp = run.data.params.get("train_data_fingerprint")
+
+        # Champions trained before fingerprints were logged: assume new data
+        has_new_data = champion_fp is None or champion_fp != current
+        return has_new_data, current, champion_fp
+
+    def notify_api_reload(self) -> bool:
+        """Ask the inference API to load the newly promoted model.
+
+        Returns:
+            True if the API confirmed the reload.
+        """
+        url = f"{settings.api_url.rstrip('/')}/model/reload"
+        try:
+            response = httpx.post(url, timeout=300.0)
+            response.raise_for_status()
+            logger.info("api_model_reloaded", url=url, response=response.json())
+            return True
+        except Exception as e:
+            logger.warning(
+                "api_model_reload_failed",
+                url=url,
+                error=str(e),
+                hint="Call POST /model/reload on the API manually",
+            )
+            return False
 
     def train_challenger(
         self,
@@ -199,12 +274,20 @@ class RetrainingService:
             validate_data=True,
         )
 
-        # Get the model version that was just registered
+        # Get the model version registered by this exact training run
+        # (not "the highest version", which is wrong under string ordering
+        # and under concurrent training runs)
         client = mlflow.MlflowClient()
-        versions = client.search_model_versions(
-            f"name='{self.config.model_name}'"
-        )
-        model_version = max(v.version for v in versions)
+        versions = [
+            v
+            for v in client.search_model_versions(f"run_id='{mlflow_run_id}'")
+            if v.name == self.config.model_name
+        ]
+        if not versions:
+            raise RuntimeError(
+                f"No version of '{self.config.model_name}' registered for run {mlflow_run_id}"
+            )
+        model_version = max(int(v.version) for v in versions)
 
         logger.info(
             "challenger_trained",
@@ -235,22 +318,10 @@ class RetrainingService:
         test_df = load_dataset(self.config.test_data_path)
         X_test, y_test = get_feature_target_split(test_df, TARGET_COLUMN)
 
-        # Load champion model
-        try:
-            champion_model, champion_version = self.comparator.load_model_by_alias(
-                model_name=self.config.model_name,
-                alias=self.config.production_alias,
-            )
-            logger.info(
-                "champion_loaded",
-                version=champion_version,
-            )
-        except Exception as e:
-            # No champion yet - auto-promote challenger
-            logger.warning(
-                "no_champion_found",
-                error=str(e),
-            )
+        # Auto-promote only when there is genuinely no champion. Failing to
+        # load an existing champion is an error, not a reason to skip the gates.
+        if self._get_champion_version() is None:
+            logger.warning("no_champion_found", alias=self.config.production_alias)
             self.comparator.promote_challenger(
                 model_name=self.config.model_name,
                 challenger_version=challenger_version,
@@ -275,6 +346,12 @@ class RetrainingService:
                 primary_metric_improvement=challenger_metrics.rmse,
                 promotion_reason="First model - auto-promoted as initial champion",
             )
+
+        champion_model, champion_version = self.comparator.load_model_by_alias(
+            model_name=self.config.model_name,
+            alias=self.config.production_alias,
+        )
+        logger.info("champion_loaded", version=champion_version)
 
         # Load challenger model
         challenger_model = self.comparator.load_model_by_version(
@@ -334,10 +411,12 @@ class RetrainingService:
         """
         record = RetrainingRunDB(
             run_id=run_id,
-            timestamp=datetime.now(timezone.utc),
+            timestamp=datetime.now(UTC),
             trigger_type=trigger_type,
             drift_run_id=drift_info.get("run_id") if drift_info else None,
-            drift_features=drift_info.get("features_with_drift", []) if drift_info else [],
+            drift_features=(
+                drift_info.get("features_with_drift", []) if drift_info else []
+            ),
             drift_max_psi=drift_info.get("max_psi") if drift_info else None,
             mlflow_run_id=mlflow_run_id,
             model_version=model_version,
@@ -360,9 +439,8 @@ class RetrainingService:
 
         if comparison and comparison.should_promote:
             # Record promotion
-            from_version = str(int(comparison.challenger_metrics.model_version) - 1) if int(comparison.challenger_metrics.model_version) > 1 else "0"
             app_metrics.record_promotion(
-                from_version=from_version,
+                from_version=comparison.champion_metrics.model_version or "none",
                 to_version=comparison.challenger_metrics.model_version,
             )
 
@@ -402,7 +480,7 @@ class RetrainingService:
         """
         record = PromotionDecisionDB(
             decision_id=decision_id,
-            timestamp=datetime.now(timezone.utc),
+            timestamp=datetime.now(UTC),
             trigger_type=trigger_type,
             drift_run_id=drift_run_id,
             champion_model_name=self.config.model_name,
@@ -486,6 +564,35 @@ class RetrainingService:
 
             result["drift_info"] = drift_info
 
+            # Retraining on unchanged data reproduces the champion; skip unless forced
+            if not force:
+                has_new_data, current_fp, champion_fp = self.check_new_training_data()
+                result["train_data_fingerprint"] = current_fp
+                if not has_new_data:
+                    result["status"] = "skipped"
+                    result["reason"] = (
+                        "No new labeled training data since the champion was trained "
+                        f"(fingerprint {current_fp}). Refresh it with "
+                        "'python scripts/download_data.py --months YYYY-MM ... --force'."
+                    )
+                    logger.warning(
+                        "retraining_skipped_no_new_data",
+                        run_id=run_id,
+                        fingerprint=current_fp,
+                        champion_fingerprint=champion_fp,
+                    )
+                    self.record_retraining_run(
+                        run_id=run_id,
+                        trigger_type=trigger_type,
+                        drift_info=drift_info,
+                        mlflow_run_id=None,
+                        model_version=None,
+                        metrics=None,
+                        status="skipped",
+                        error_message=result["reason"],
+                    )
+                    return result
+
             # Train challenger
             result["status"] = "training"
             metrics, mlflow_run_id, challenger_version = self.train_challenger(
@@ -513,20 +620,9 @@ class RetrainingService:
             decision_id = self._generate_decision_id()
             result["decision_id"] = decision_id
 
-            # Get champion version for recording
-            try:
-                client = mlflow.MlflowClient()
-                champion_info = client.get_model_version_by_alias(
-                    name=self.config.model_name,
-                    alias=self.config.production_alias,
-                )
-                # If we promoted, this is now the challenger; otherwise it's still champion
-                if comparison.should_promote:
-                    champion_version = str(int(challenger_version) - 1) if int(challenger_version) > 1 else "1"
-                else:
-                    champion_version = champion_info.version
-            except Exception:
-                champion_version = "0"
+            # Champion version as evaluated before any promotion ("none" if
+            # this challenger became the first champion)
+            champion_version = comparison.champion_metrics.model_version or "none"
 
             self.record_promotion_decision(
                 decision_id=decision_id,
@@ -558,6 +654,10 @@ class RetrainingService:
 
             result["status"] = "completed"
             result["training_duration_seconds"] = training_duration
+
+            # Make the API serve the new champion now (it caches its model)
+            if comparison.should_promote:
+                result["api_reloaded"] = self.notify_api_reload()
 
             logger.info(
                 "retraining_completed",
@@ -601,9 +701,11 @@ class RetrainingService:
             List of decision dictionaries.
         """
         with Session(self.engine) as session:
-            query = select(PromotionDecisionDB).order_by(
-                PromotionDecisionDB.timestamp.desc()
-            ).limit(limit)
+            query = (
+                select(PromotionDecisionDB)
+                .order_by(PromotionDecisionDB.timestamp.desc())
+                .limit(limit)
+            )
             results = session.execute(query).scalars().all()
 
         return [

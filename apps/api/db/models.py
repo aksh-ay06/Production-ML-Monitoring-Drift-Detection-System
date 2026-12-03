@@ -3,7 +3,8 @@
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import JSON, DateTime, Float, Integer, String
+from sqlalchemy import JSON, DateTime, Float, Integer, String, Uuid
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -22,7 +23,11 @@ class PredictionLogDB(Base):
     __tablename__ = "prediction_logs"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    request_id: Mapped[str] = mapped_column(String(36), unique=True, nullable=False)
+    # Must match infra/sql/init.sql (UUID / JSONB): the asyncpg driver casts
+    # parameters to the declared type, and Postgres rejects VARCHAR -> UUID.
+    request_id: Mapped[str] = mapped_column(
+        Uuid(as_uuid=False), unique=True, nullable=False
+    )
     timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
     # Model metadata
@@ -35,4 +40,6 @@ class PredictionLogDB(Base):
 
     # Feature statistics
     feature_hash: Mapped[str] = mapped_column(String(64), nullable=False)
-    numeric_feature_stats: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    numeric_feature_stats: Mapped[dict[str, Any]] = mapped_column(
+        JSON().with_variant(JSONB(), "postgresql"), default=dict
+    )

@@ -1,7 +1,7 @@
 """FastAPI application entrypoint."""
 
-from contextlib import asynccontextmanager
 from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -20,7 +20,7 @@ logger = get_logger(__name__)
 
 
 @asynccontextmanager
-async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
+async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
     """Application lifespan handler.
 
     Startup:
@@ -76,13 +76,27 @@ def create_app() -> FastAPI:
     # Metrics middleware (must be added first to capture all requests)
     app.add_middleware(
         MetricsMiddleware,
-        exclude_paths=["/healthz", "/ready", "/metrics", "/docs", "/redoc", "/openapi.json"],
+        exclude_paths=[
+            "/healthz",
+            "/ready",
+            "/metrics",
+            "/docs",
+            "/redoc",
+            "/openapi.json",
+        ],
     )
 
     # Request logging middleware
     app.add_middleware(
         RequestLoggingMiddleware,
-        exclude_paths=["/healthz", "/ready", "/metrics", "/docs", "/redoc", "/openapi.json"],
+        exclude_paths=[
+            "/healthz",
+            "/ready",
+            "/metrics",
+            "/docs",
+            "/redoc",
+            "/openapi.json",
+        ],
     )
 
     # CORS middleware

@@ -3,7 +3,8 @@
 import hashlib
 import json
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -24,15 +25,15 @@ metrics = get_metrics()
 router = APIRouter(tags=["predictions"])
 
 
-def _compute_feature_hash(features: dict) -> str:
+def _compute_feature_hash(features: dict[str, Any]) -> str:
     """Compute deterministic hash of feature values."""
     serialized = json.dumps(features, sort_keys=True, default=str)
     return hashlib.sha256(serialized.encode()).hexdigest()[:16]
 
 
-def _compute_numeric_stats(features: dict) -> dict:
+def _compute_numeric_stats(features: dict[str, Any]) -> dict[str, Any]:
     """Compute binned stats for numeric features for drift monitoring."""
-    stats = {}
+    stats: dict[str, Any] = {}
 
     # Trip distance bins
     trip_distance = features.get("trip_distance", 0)
@@ -85,6 +86,12 @@ def _compute_numeric_stats(features: dict) -> dict:
     stats["is_rush_hour"] = features.get("is_rush_hour", 0)
     stats["trip_distance"] = features.get("trip_distance", 0)
     stats["trip_duration_minutes"] = features.get("trip_duration_minutes", 0)
+
+    # Raw time features: the drift monitor compares these against the
+    # reference distribution, so they must be logged as-is (not only binned).
+    stats["pickup_hour"] = features.get("pickup_hour")
+    stats["pickup_day_of_week"] = features.get("pickup_day_of_week")
+    stats["pickup_month"] = features.get("pickup_month")
 
     return stats
 
@@ -145,7 +152,7 @@ async def predict(
 
             log_entry = PredictionLogDB(
                 request_id=str(request_id),
-                timestamp=datetime.now(timezone.utc),
+                timestamp=datetime.now(UTC),
                 model_name=model.name,
                 model_version=model.version,
                 predicted_fare=predicted_fare,

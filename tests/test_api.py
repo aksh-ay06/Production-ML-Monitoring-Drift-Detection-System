@@ -7,7 +7,9 @@ from httpx import AsyncClient
 
 
 @pytest.mark.asyncio
-async def test_predict_valid_request(client: AsyncClient, sample_features: dict[str, Any]) -> None:
+async def test_predict_valid_request(
+    client: AsyncClient, sample_features: dict[str, Any]
+) -> None:
     """Test prediction with valid features."""
     response = await client.post("/api/v1/predict", json={"features": sample_features})
     assert response.status_code == 200
@@ -22,7 +24,9 @@ async def test_predict_valid_request(client: AsyncClient, sample_features: dict[
 
 
 @pytest.mark.asyncio
-async def test_predict_missing_feature(client: AsyncClient, sample_features: dict[str, Any]) -> None:
+async def test_predict_missing_feature(
+    client: AsyncClient, sample_features: dict[str, Any]
+) -> None:
     """Test prediction with missing required feature."""
     del sample_features["trip_distance"]
     response = await client.post("/api/v1/predict", json={"features": sample_features})
@@ -30,7 +34,9 @@ async def test_predict_missing_feature(client: AsyncClient, sample_features: dic
 
 
 @pytest.mark.asyncio
-async def test_predict_invalid_trip_distance(client: AsyncClient, sample_features: dict[str, Any]) -> None:
+async def test_predict_invalid_trip_distance(
+    client: AsyncClient, sample_features: dict[str, Any]
+) -> None:
     """Test prediction with trip_distance out of range."""
     sample_features["trip_distance"] = 200.0  # Max is 100
     response = await client.post("/api/v1/predict", json={"features": sample_features})
@@ -38,7 +44,9 @@ async def test_predict_invalid_trip_distance(client: AsyncClient, sample_feature
 
 
 @pytest.mark.asyncio
-async def test_predict_invalid_passenger_count(client: AsyncClient, sample_features: dict[str, Any]) -> None:
+async def test_predict_invalid_passenger_count(
+    client: AsyncClient, sample_features: dict[str, Any]
+) -> None:
     """Test prediction with invalid passenger count."""
     sample_features["passenger_count"] = 0  # Min is 1
     response = await client.post("/api/v1/predict", json={"features": sample_features})
@@ -46,7 +54,9 @@ async def test_predict_invalid_passenger_count(client: AsyncClient, sample_featu
 
 
 @pytest.mark.asyncio
-async def test_predict_invalid_borough(client: AsyncClient, sample_features: dict[str, Any]) -> None:
+async def test_predict_invalid_borough(
+    client: AsyncClient, sample_features: dict[str, Any]
+) -> None:
     """Test prediction with invalid borough name."""
     sample_features["pickup_borough"] = "Atlantis"
     response = await client.post("/api/v1/predict", json={"features": sample_features})
@@ -54,7 +64,9 @@ async def test_predict_invalid_borough(client: AsyncClient, sample_features: dic
 
 
 @pytest.mark.asyncio
-async def test_predict_invalid_rate_code(client: AsyncClient, sample_features: dict[str, Any]) -> None:
+async def test_predict_invalid_rate_code(
+    client: AsyncClient, sample_features: dict[str, Any]
+) -> None:
     """Test prediction with invalid rate code."""
     sample_features["RatecodeID"] = 10  # Max is 6
     response = await client.post("/api/v1/predict", json={"features": sample_features})
@@ -62,7 +74,9 @@ async def test_predict_invalid_rate_code(client: AsyncClient, sample_features: d
 
 
 @pytest.mark.asyncio
-async def test_predict_extra_field_rejected(client: AsyncClient, sample_features: dict[str, Any]) -> None:
+async def test_predict_extra_field_rejected(
+    client: AsyncClient, sample_features: dict[str, Any]
+) -> None:
     """Test that extra fields are rejected (strict schema)."""
     sample_features["extra_field"] = "value"
     response = await client.post("/api/v1/predict", json={"features": sample_features})
@@ -70,7 +84,9 @@ async def test_predict_extra_field_rejected(client: AsyncClient, sample_features
 
 
 @pytest.mark.asyncio
-async def test_predict_custom_request_id(client: AsyncClient, sample_features: dict[str, Any]) -> None:
+async def test_predict_custom_request_id(
+    client: AsyncClient, sample_features: dict[str, Any]
+) -> None:
     """Test prediction with custom request ID."""
     import uuid
 

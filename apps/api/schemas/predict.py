@@ -19,20 +19,33 @@ class FeaturePayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     # Numeric features
-    trip_distance: float = Field(..., ge=0.1, le=100.0, description="Trip distance in miles")
+    trip_distance: float = Field(
+        ..., ge=0.1, le=100.0, description="Trip distance in miles"
+    )
     passenger_count: int = Field(..., ge=1, le=6, description="Number of passengers")
     pickup_hour: int = Field(..., ge=0, le=23, description="Hour of pickup (0-23)")
-    pickup_day_of_week: int = Field(..., ge=1, le=7, description="Day of week (1=Sun, 7=Sat)")
+    pickup_day_of_week: int = Field(
+        ..., ge=1, le=7, description="Day of week (1=Sun, 7=Sat)"
+    )
     pickup_month: int = Field(..., ge=1, le=12, description="Month of pickup (1-12)")
-    trip_duration_minutes: float = Field(..., ge=1.0, le=180.0, description="Trip duration in minutes")
+    trip_duration_minutes: float = Field(
+        ..., ge=1.0, le=180.0, description="Trip duration in minutes"
+    )
 
     # Binary features
     is_weekend: int = Field(..., ge=0, le=1, description="Weekend indicator (0/1)")
     is_rush_hour: int = Field(..., ge=0, le=1, description="Rush hour indicator (0/1)")
 
     # Categorical features
-    RatecodeID: int = Field(..., ge=1, le=6, description="Rate code (1=Standard, 2=JFK, etc.)")
-    payment_type: int = Field(..., ge=1, le=4, description="Payment type (1=Card, 2=Cash, 3=No charge, 4=Dispute)")
+    RatecodeID: int = Field(
+        ..., ge=1, le=6, description="Rate code (1=Standard, 2=JFK, etc.)"
+    )
+    payment_type: int = Field(
+        ...,
+        ge=1,
+        le=4,
+        description="Payment type (1=Card, 2=Cash, 3=No charge, 4=Dispute)",
+    )
     pickup_borough: str = Field(..., description="Pickup borough")
     dropoff_borough: str = Field(..., description="Dropoff borough")
 
@@ -55,7 +68,9 @@ class PredictionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     request_id: UUID = Field(default_factory=uuid4, description="Unique request ID")
-    features: FeaturePayload = Field(..., description="Trip features for fare prediction")
+    features: FeaturePayload = Field(
+        ..., description="Trip features for fare prediction"
+    )
 
 
 class PredictionResponse(BaseModel):

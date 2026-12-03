@@ -90,3 +90,4 @@ mlruns/
 mlartifacts/
 *.db
 *.sqlite
+data/cache/

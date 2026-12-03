@@ -20,7 +20,7 @@ class Counter:
     name: str
     description: str
     labels: list[str] = field(default_factory=list)
-    _values: dict[tuple, float] = field(default_factory=dict)
+    _values: dict[tuple[str, ...], float] = field(default_factory=dict)
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
     def inc(self, value: float = 1.0, **label_values: str) -> None:
@@ -34,7 +34,7 @@ class Counter:
         with self._lock:
             self._values[key] = self._values.get(key, 0.0) + value
 
-    def _make_key(self, label_values: dict[str, str]) -> tuple:
+    def _make_key(self, label_values: dict[str, str]) -> tuple[str, ...]:
         """Create a hashable key from label values."""
         return tuple(label_values.get(label, "") for label in self.labels)
 
@@ -46,7 +46,10 @@ class Counter:
 
     def to_prometheus(self) -> str:
         """Export in Prometheus format."""
-        lines = [f"# HELP {self.name} {self.description}", f"# TYPE {self.name} counter"]
+        lines = [
+            f"# HELP {self.name} {self.description}",
+            f"# TYPE {self.name} counter",
+        ]
         with self._lock:
             for key, value in self._values.items():
                 if self.labels:
@@ -66,7 +69,7 @@ class Counter:
             return {
                 "values": [
                     {
-                        "labels": dict(zip(self.labels, key)),
+                        "labels": dict(zip(self.labels, key, strict=True)),
                         "value": value,
                     }
                     for key, value in self._values.items()
@@ -81,10 +84,22 @@ class Histogram:
     name: str
     description: str
     labels: list[str] = field(default_factory=list)
-    buckets: tuple[float, ...] = (0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0)
-    _counts: dict[tuple, dict[float, int]] = field(default_factory=dict)
-    _sums: dict[tuple, float] = field(default_factory=dict)
-    _totals: dict[tuple, int] = field(default_factory=dict)
+    buckets: tuple[float, ...] = (
+        0.005,
+        0.01,
+        0.025,
+        0.05,
+        0.1,
+        0.25,
+        0.5,
+        1.0,
+        2.5,
+        5.0,
+        10.0,
+    )
+    _counts: dict[tuple[str, ...], dict[float, int]] = field(default_factory=dict)
+    _sums: dict[tuple[str, ...], float] = field(default_factory=dict)
+    _totals: dict[tuple[str, ...], int] = field(default_factory=dict)
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
     def observe(self, value: float, **label_values: str) -> None:
@@ -97,7 +112,7 @@ class Histogram:
         key = self._make_key(label_values)
         with self._lock:
             if key not in self._counts:
-                self._counts[key] = {b: 0 for b in self.buckets}
+                self._counts[key] = dict.fromkeys(self.buckets, 0)
                 self._sums[key] = 0.0
                 self._totals[key] = 0
 
@@ -108,7 +123,7 @@ class Histogram:
             self._sums[key] += value
             self._totals[key] += 1
 
-    def _make_key(self, label_values: dict[str, str]) -> tuple:
+    def _make_key(self, label_values: dict[str, str]) -> tuple[str, ...]:
         """Create a hashable key from label values."""
         return tuple(label_values.get(label, "") for label in self.labels)
 
@@ -134,13 +149,19 @@ class Histogram:
                             f"{bucket_counts[bucket]}"
                         )
                     else:
-                        lines.append(f'{self.name}_bucket{{le="{bucket}"}} {bucket_counts[bucket]}')
+                        lines.append(
+                            f'{self.name}_bucket{{le="{bucket}"}} {bucket_counts[bucket]}'
+                        )
 
                 # +Inf bucket
                 if label_prefix:
-                    lines.append(f'{self.name}_bucket{{{label_prefix},le="+Inf"}} {self._totals[key]}')
+                    lines.append(
+                        f'{self.name}_bucket{{{label_prefix},le="+Inf"}} {self._totals[key]}'
+                    )
                     lines.append(f"{self.name}_sum{{{label_prefix}}} {self._sums[key]}")
-                    lines.append(f"{self.name}_count{{{label_prefix}}} {self._totals[key]}")
+                    lines.append(
+                        f"{self.name}_count{{{label_prefix}}} {self._totals[key]}"
+                    )
                 else:
                     lines.append(f'{self.name}_bucket{{le="+Inf"}} {self._totals[key]}')
                     lines.append(f"{self.name}_sum {self._sums[key]}")
@@ -152,7 +173,7 @@ class Histogram:
         """Export as dictionary."""
         with self._lock:
             result: dict[str, Any] = {}
-            for key in self._counts.keys():
+            for key in self._counts:
                 entry = {
                     "count": self._totals.get(key, 0),
                     "sum": self._sums.get(key, 0.0),
@@ -165,7 +186,9 @@ class Histogram:
                 if self.labels:
                     if "values" not in result:
                         result["values"] = []
-                    result["values"].append({"labels": dict(zip(self.labels, key)), **entry})
+                    result["values"].append(
+                        {"labels": dict(zip(self.labels, key, strict=True)), **entry}
+                    )
                 else:
                     result.update(entry)
             return result
@@ -178,7 +201,7 @@ class Gauge:
     name: str
     description: str
     labels: list[str] = field(default_factory=list)
-    _values: dict[tuple, float] = field(default_factory=dict)
+    _values: dict[tuple[str, ...], float] = field(default_factory=dict)
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
     def set(self, value: float, **label_values: str) -> None:
@@ -204,7 +227,7 @@ class Gauge:
         with self._lock:
             self._values[key] = self._values.get(key, 0.0) - value
 
-    def _make_key(self, label_values: dict[str, str]) -> tuple:
+    def _make_key(self, label_values: dict[str, str]) -> tuple[str, ...]:
         """Create a hashable key from label values."""
         return tuple(label_values.get(label, "") for label in self.labels)
 
@@ -237,7 +260,7 @@ class Gauge:
             return {
                 "values": [
                     {
-                        "labels": dict(zip(self.labels, key)),
+                        "labels": dict(zip(self.labels, key, strict=True)),
                         "value": value,
                     }
                     for key, value in self._values.items()
@@ -252,6 +275,7 @@ class MetricsRegistry:
     """
 
     _instance: "MetricsRegistry | None" = None
+    _initialized: bool
     _lock = threading.Lock()
 
     def __new__(cls) -> "MetricsRegistry":
@@ -453,7 +477,9 @@ class MetricsRegistry:
             model_name: Name of the model.
             model_version: Version of the model.
         """
-        self.current_model_info.set(1.0, model_name=model_name, model_version=model_version)
+        self.current_model_info.set(
+            1.0, model_name=model_name, model_version=model_version
+        )
 
     def record_retraining(self, trigger_type: str, outcome: str) -> None:
         """Record a retraining run.
@@ -482,7 +508,7 @@ class MetricsRegistry:
         # Update uptime
         self.uptime.set(time.time() - self._start_time)
 
-        metrics = [
+        metrics: list[Counter | Histogram | Gauge] = [
             self.requests_total,
             self.request_latency,
             self.predictions_total,
@@ -540,7 +566,7 @@ class MetricsRegistry:
     def reset(self) -> None:
         """Reset all metrics. Mainly for testing."""
         self._initialized = False
-        self.__init__()
+        MetricsRegistry.__init__(self)
 
 
 def get_metrics() -> MetricsRegistry:

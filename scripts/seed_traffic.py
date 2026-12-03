@@ -46,21 +46,45 @@ def generate_normal_request(rng: random.Random) -> dict:
     trip_duration = max(1.0, min(180.0, base_duration * traffic_factor))
 
     hour_weights = [
-        0.02, 0.01, 0.01, 0.01, 0.01, 0.02,
-        0.04, 0.06, 0.08, 0.07, 0.06, 0.05,
-        0.05, 0.05, 0.05, 0.05, 0.06, 0.07,
-        0.07, 0.06, 0.05, 0.04, 0.03, 0.02,
+        0.02,
+        0.01,
+        0.01,
+        0.01,
+        0.01,
+        0.02,
+        0.04,
+        0.06,
+        0.08,
+        0.07,
+        0.06,
+        0.05,
+        0.05,
+        0.05,
+        0.05,
+        0.05,
+        0.06,
+        0.07,
+        0.07,
+        0.06,
+        0.05,
+        0.04,
+        0.03,
+        0.02,
     ]
     pickup_hour = rng.choices(range(24), weights=hour_weights, k=1)[0]
 
     pickup_day = rng.randint(1, 7)
     is_weekend = 1 if pickup_day in [1, 7] else 0
     is_rush = 1 if (7 <= pickup_hour <= 9 or 16 <= pickup_hour <= 19) else 0
-    passenger_count = rng.choices([1, 2, 3, 4, 5, 6], weights=[0.55, 0.22, 0.12, 0.06, 0.03, 0.02], k=1)[0]
+    passenger_count = rng.choices(
+        [1, 2, 3, 4, 5, 6], weights=[0.55, 0.22, 0.12, 0.06, 0.03, 0.02], k=1
+    )[0]
     pickup_month = rng.choice([1, 2])
     pickup_borough = rng.choices(BOROUGHS, weights=PICKUP_WEIGHTS, k=1)[0]
     dropoff_borough = rng.choices(BOROUGHS, weights=DROPOFF_WEIGHTS, k=1)[0]
-    rate_code = rng.choices([1, 2, 3, 4, 5, 6], weights=[0.95, 0.03, 0.005, 0.005, 0.005, 0.005], k=1)[0]
+    rate_code = rng.choices(
+        [1, 2, 3, 4, 5, 6], weights=[0.95, 0.03, 0.005, 0.005, 0.005, 0.005], k=1
+    )[0]
     payment_type = rng.choices([1, 2, 3, 4], weights=[0.60, 0.35, 0.03, 0.02], k=1)[0]
 
     return {
@@ -89,21 +113,45 @@ def generate_drifted_request(rng: random.Random) -> dict:
     trip_duration = max(1.0, min(180.0, base_duration * traffic_factor))
 
     hour_weights = [
-        0.01, 0.01, 0.01, 0.01, 0.01, 0.01,
-        0.02, 0.03, 0.03, 0.03, 0.03, 0.04,
-        0.04, 0.04, 0.04, 0.05, 0.07, 0.09,
-        0.10, 0.10, 0.08, 0.06, 0.04, 0.03,
+        0.01,
+        0.01,
+        0.01,
+        0.01,
+        0.01,
+        0.01,
+        0.02,
+        0.03,
+        0.03,
+        0.03,
+        0.03,
+        0.04,
+        0.04,
+        0.04,
+        0.04,
+        0.05,
+        0.07,
+        0.09,
+        0.10,
+        0.10,
+        0.08,
+        0.06,
+        0.04,
+        0.03,
     ]
     pickup_hour = rng.choices(range(24), weights=hour_weights, k=1)[0]
 
     pickup_day = rng.randint(1, 7)
     is_weekend = 1 if pickup_day in [1, 7] else 0
     is_rush = 1 if (7 <= pickup_hour <= 9 or 16 <= pickup_hour <= 19) else 0
-    passenger_count = rng.choices([1, 2, 3, 4, 5, 6], weights=[0.35, 0.25, 0.18, 0.12, 0.06, 0.04], k=1)[0]
+    passenger_count = rng.choices(
+        [1, 2, 3, 4, 5, 6], weights=[0.35, 0.25, 0.18, 0.12, 0.06, 0.04], k=1
+    )[0]
     pickup_month = rng.choice([1, 2])
     pickup_borough = rng.choices(BOROUGHS, weights=PICKUP_WEIGHTS_DRIFTED, k=1)[0]
     dropoff_borough = rng.choices(BOROUGHS, weights=DROPOFF_WEIGHTS_DRIFTED, k=1)[0]
-    rate_code = rng.choices([1, 2, 3, 4, 5, 6], weights=[0.85, 0.10, 0.02, 0.01, 0.01, 0.01], k=1)[0]
+    rate_code = rng.choices(
+        [1, 2, 3, 4, 5, 6], weights=[0.85, 0.10, 0.02, 0.01, 0.01, 0.01], k=1
+    )[0]
     payment_type = rng.choices([1, 2, 3, 4], weights=[0.75, 0.20, 0.03, 0.02], k=1)[0]
 
     return {
@@ -143,7 +191,11 @@ def main(
 
     with httpx.Client(timeout=30.0) as client:
         for i in range(count):
-            features = generate_drifted_request(rng) if drifted else generate_normal_request(rng)
+            features = (
+                generate_drifted_request(rng)
+                if drifted
+                else generate_normal_request(rng)
+            )
             payload = {"features": features}
 
             try:
@@ -168,7 +220,11 @@ def main(
                 else:
                     failures += 1
                     if failures <= 3:
-                        logger.warning("request_failed", status=response.status_code, detail=response.text[:200])
+                        logger.warning(
+                            "request_failed",
+                            status=response.status_code,
+                            detail=response.text[:200],
+                        )
 
             except Exception as e:
                 failures += 1
@@ -196,10 +252,22 @@ def main(
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Seed prediction traffic")
     parser.add_argument("--count", type=int, default=100, help="Number of requests")
-    parser.add_argument("--api-url", type=str, default="http://localhost:8000", help="API URL")
-    parser.add_argument("--drifted", action="store_true", help="Use drifted distribution")
+    parser.add_argument(
+        "--api-url", type=str, default="http://localhost:8000", help="API URL"
+    )
+    parser.add_argument(
+        "--drifted", action="store_true", help="Use drifted distribution"
+    )
     parser.add_argument("--seed", type=int, default=42, help="Random seed")
-    parser.add_argument("--delay", type=float, default=0.05, help="Delay between requests")
+    parser.add_argument(
+        "--delay", type=float, default=0.05, help="Delay between requests"
+    )
     args = parser.parse_args()
 
-    main(count=args.count, api_url=args.api_url, drifted=args.drifted, seed=args.seed, delay=args.delay)
+    main(
+        count=args.count,
+        api_url=args.api_url,
+        drifted=args.drifted,
+        seed=args.seed,
+        delay=args.delay,
+    )
