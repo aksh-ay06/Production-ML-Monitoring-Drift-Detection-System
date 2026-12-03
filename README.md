@@ -1,4 +1,4 @@
-# PMMDS - Production ML Monitoring & Drift Detection System
+# Production ML Monitoring & Drift Detection System
 
 [![CI](https://github.com/aksh-ay06/pmmds/workflows/CI/badge.svg)](https://github.com/aksh-ay06/pmmds/actions)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
